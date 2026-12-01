@@ -54,11 +54,11 @@ def classify_ip(ip_str: str) -> Dict[str, Any]:
         "is_link_local": classification == "Link-local"
     }
 
-def get_approximate_geoip(ip_str: str) -> Dict[str, Any]:
+def get_approximate_geoip(ip_str: str, demo_mode: bool = False) -> Dict[str, Any]:
     """
     Provides approximate country, ASN, and reputation for an IP address.
-    Free offline deterministic mapping for known test/demo addresses,
-    with safe graceful fallback.
+    Returns factual RFC classification for private/reserved networks.
+    Demo sample entries are ONLY returned when demo_mode=True.
     """
     classification_info = classify_ip(ip_str)
     if not classification_info["is_valid"] or not classification_info["is_public"]:
@@ -69,31 +69,25 @@ def get_approximate_geoip(ip_str: str) -> Dict[str, Any]:
             "asn": "AS0 (Private)",
             "as_org": "Internal Network",
             "reputation_score": 0,
-            "threat_level": "Benign"
+            "threat_level": "Benign",
+            "is_demo": False,
         }
-    
-    # Known test / demo public ranges for learning and demonstration
-    sample_known = {
-        "8.8.8.8": {"country": "United States", "country_code": "US", "city": "Mountain View", "asn": "AS15169", "as_org": "Google LLC", "reputation_score": 0, "threat_level": "Benign"},
-        "1.1.1.1": {"country": "Australia", "country_code": "AU", "city": "Sydney", "asn": "AS13335", "as_org": "Cloudflare, Inc.", "reputation_score": 0, "threat_level": "Benign"},
-        "185.220.101.5": {"country": "Germany", "country_code": "DE", "city": "Frankfurt", "asn": "AS205100", "as_org": "Tor Exit Node", "reputation_score": 92, "threat_level": "Malicious"},
-        "45.33.32.156": {"country": "United States", "country_code": "US", "city": "Dallas", "asn": "AS63949", "as_org": "Linode LLC", "reputation_score": 75, "threat_level": "Suspicious"},
-        "194.26.29.112": {"country": "Russia", "country_code": "RU", "city": "Moscow", "asn": "AS44050", "as_org": "Known Scanner Feed", "reputation_score": 95, "threat_level": "Malicious"},
-        "198.51.100.24": {"country": "Documentation Net", "country_code": "DOC", "city": "Lab Simulation", "asn": "AS64500", "as_org": "Sentinel Lab Range", "reputation_score": 85, "threat_level": "Suspicious"},
-    }
-    
-    if ip_str in sample_known:
-        return sample_known[ip_str]
-        
-    # Default public fallback
+
+    if demo_mode:
+        from backend.app.db.demo_data import lookup_demo_ip
+        demo_res = lookup_demo_ip(ip_str)
+        if demo_res:
+            return demo_res
+
     return {
-        "country": "Global Internet",
-        "country_code": "GL",
-        "city": "Public Routing",
-        "asn": "AS-PUBLIC",
-        "as_org": "Public Autonomous System",
-        "reputation_score": 10,
-        "threat_level": "Benign"
+        "country": None,
+        "country_code": None,
+        "city": None,
+        "asn": None,
+        "as_org": None,
+        "reputation_score": None,
+        "threat_level": "Unknown",
+        "is_demo": False,
     }
 
 def is_ip_in_network(ip_str: str, cidr_str: str) -> bool:
@@ -103,3 +97,40 @@ def is_ip_in_network(ip_str: str, cidr_str: str) -> bool:
         return ip in net
     except Exception:
         return False
+
+
+def is_trusted_proxy(remote_host: Optional[str], trusted_proxies: list[str]) -> bool:
+    """Return True if remote_host matches an explicit IP or CIDR in trusted_proxies."""
+    if not remote_host or not trusted_proxies:
+        return False
+    host = remote_host.strip()
+    if host in trusted_proxies:
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        return False
+    for entry in trusted_proxies:
+        candidate = entry.strip()
+        if not candidate or candidate == "*":
+            continue
+        try:
+            if "/" in candidate:
+                if ip_obj in ipaddress.ip_network(candidate, strict=False):
+                    return True
+            elif ip_obj == ipaddress.ip_address(candidate):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def parse_valid_ip(raw: Optional[str]) -> Optional[str]:
+    """Validate and normalize a single IP literal, returning None if invalid."""
+    if not raw or not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().split("%")[0]
+    try:
+        return str(ipaddress.ip_address(cleaned))
+    except ValueError:
+        return None

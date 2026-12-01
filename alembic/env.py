@@ -18,12 +18,13 @@ import backend.app.models  # Ensures all ORM models are registered
 config = context.config
 
 # Set sqlalchemy.url dynamically from settings if not explicitly configured in ini
-if not config.get_main_option("sqlalchemy.url"):
+_current_url = config.get_main_option("sqlalchemy.url")
+if not _current_url or _current_url.startswith("driver://"):
     config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 
 # Interpret the config file for Python logging.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 
@@ -58,8 +59,16 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode using application engine."""
-    connectable = engine
+    """Run migrations in 'online' mode, respecting explicit sqlalchemy.url overrides."""
+    configured_url = config.get_main_option("sqlalchemy.url")
+    if configured_url and configured_url != settings.DATABASE_URL:
+        connectable = engine_from_config(
+            config.get_section(config.config_ini_section, {}),
+            prefix="sqlalchemy.",
+            poolclass=pool.NullPool,
+        )
+    else:
+        connectable = engine
 
     with connectable.connect() as connection:
         context.configure(

@@ -61,3 +61,64 @@ class IPInvestigationOut(BaseModel):
     timeline: List[Dict[str, Any]] = []
     created_at: UTCDatetime
     updated_at: UTCDatetime
+
+
+class ThreatIndicatorCreateIn(BaseModel):
+    indicator_value: str
+    indicator_type: Optional[str] = None  # IPv4, IPv6, Domain, URL, Hash
+    threat_type: str = "ThreatIndicator"
+    source: str = "Analyst Threat Intel"
+    confidence: int = 75
+    description: Optional[str] = None
+    reference: Optional[str] = None
+    ttl_hours: int = 72
+    reputation: Optional[str] = None
+
+
+class ThreatIndicatorRecordOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    organization_id: Optional[str] = None
+    indicator_type: str
+    indicator_value: str
+    threat_type: str
+    severity: str
+    source: str
+    description: Optional[str] = None
+    confidence: int
+    reputation_tier: str = "UNCERTAIN"
+    score_explanation: Optional[str] = None
+    hit_count: int = 1
+    first_seen: Optional[UTCDatetime] = None
+    last_seen: Optional[UTCDatetime] = None
+    source_timestamp: Optional[UTCDatetime] = None
+    expires_at: Optional[UTCDatetime] = None
+    created_at: UTCDatetime
+
+
+class ThreatFeedIngestRequest(BaseModel):
+    feed_name: str
+    records: List[Dict[str, Any]] = []
+    public_feed_key: Optional[str] = None
+    ttl_hours: int = 72
+
+
+class ThreatFeedRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    feed_name: str
+    source_url: Optional[str] = None
+    status: str
+    records_fetched: int
+    records_upserted: int
+    records_skipped: int
+    error_message: Optional[str] = None
+    started_at: UTCDatetime
+    completed_at: Optional[UTCDatetime] = None
+
+
+class IOCLookupRequest(BaseModel):
+    indicator_value: str
+    indicator_type: Optional[str] = None

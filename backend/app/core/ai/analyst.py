@@ -42,6 +42,10 @@ def extract_structured_breakdown(target_data: Dict[str, Any], content: str) -> D
         facts.append(f"Telemetry event classification: {target_data['event_type']}")
     if target_data.get("failed_attempts"):
         facts.append(f"Recorded failure volume: {target_data['failed_attempts']} attempts")
+    if target_data.get("cve_id"):
+        facts.append(f"Vulnerability identifier: {target_data['cve_id']} (CVSS={target_data.get('cvss_score', 'N/A')}, KEV={target_data.get('is_kev', False)})")
+    if target_data.get("reputation_tier"):
+        facts.append(f"Threat intelligence tier: {target_data['reputation_tier']} (source={target_data.get('source', 'unknown')})")
 
     # 2. Extract MITRE techniques
     tech_matches = re.findall(r'T\d{4}(?:\.\d{3})?', content)
@@ -127,6 +131,20 @@ async def run_security_analysis(
 
     # Attach structured breakdown
     breakdown = extract_structured_breakdown(target_data, res.get("content", ""))
+    if res.get("status") != "success":
+        facts_md = "\n".join(f"- {item}" for item in breakdown["verified_facts"])
+        inf_items = breakdown["possible_explanations"] + breakdown["hypotheses"]
+        inf_md = "\n".join(f"- {item}" for item in inf_items) if inf_items else "- No automated inference generated."
+        unk_md = "\n".join(f"- {item}" for item in breakdown["unknown_information"])
+        rec_md = "\n".join(f"- {item}" for item in breakdown["recommendations"])
+        res["content"] = (
+            f"{res.get('content', '').rstrip()}\n\n"
+            "### Deterministic Evidence-Grounded Breakdown (Degraded / Offline Mode)\n"
+            f"**VERIFIED FACTS (Observed):**\n{facts_md}\n\n"
+            f"**INFERENCE & HYPOTHESES:**\n{inf_md}\n\n"
+            f"**UNCERTAINTY & UNKNOWNS:**\n{unk_md}\n\n"
+            f"**RECOMMENDATIONS:**\n{rec_md}"
+        )
     res["structured_breakdown"] = breakdown
     res["mitre_techniques"] = breakdown["mitre_techniques"]
     return res

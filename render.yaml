@@ -1,0 +1,51 @@
+# Render Blueprint for Sentinel SOC — Zero-Cost Private Staging (Free Tier)
+# Note: Populate secret environment variables (sync: false) manually in the Render Dashboard.
+services:
+  - type: web
+    name: sentinel-soc-staging-api
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install -r backend/requirements.txt
+    preDeployCommand: alembic upgrade head
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="${TRUSTED_PROXIES:-127.0.0.1,::1}"
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: LOG_FILE
+        value: ""
+      - key: PUBLIC_DEMO_ENABLED
+        value: "false"
+      - key: INVITE_ONLY_REGISTRATION
+        value: "true"
+      - key: REDIS_ENABLED
+        value: "true"
+      - key: DB_POOL_SIZE
+        value: "5"
+      - key: DB_MAX_OVERFLOW
+        value: "10"
+      - key: TRUSTED_PROXIES
+        value: 127.0.0.1,::1
+      - key: STAGING_ACCESS_PROTECTION_ENABLED
+        value: "true"
+      - key: STAGING_ACCESS_TOKEN
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      - key: SECRETS_ENCRYPTION_KEY
+        sync: false
+      - key: INITIAL_ADMIN_EMAIL
+        sync: false
+      - key: INITIAL_ADMIN_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: BACKEND_CORS_ORIGINS
+        sync: false

@@ -268,9 +268,9 @@ def test_sensor_lifecycle_heartbeat_and_offline_detection(client: TestClient, db
     # Verify last_heartbeat was NOT altered by telemetry batch
     assert sensor_row.last_heartbeat == recorded_hb_before
 
-    # 6. Offline Detection: Stale heartbeat beyond timeout
-    # Simulate last_heartbeat occurring 5 minutes ago (300s > 120s timeout)
-    sensor_row.last_heartbeat = datetime.utcnow() - timedelta(seconds=300)
+    # 6. Offline Detection: Stale heartbeat beyond offline timeout (300s)
+    # Simulate last_heartbeat occurring 310s ago (> 300s offline threshold) to avoid clock-tick boundary races
+    sensor_row.last_heartbeat = datetime.utcnow() - timedelta(seconds=310)
     db_session.commit()
 
     # Listing sensors must dynamically transition status to 'Offline'

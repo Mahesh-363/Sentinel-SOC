@@ -1,10 +1,27 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "../lib/auth-context";
+import { ThemeProvider } from "../lib/theme-context";
 
 export const metadata: Metadata = {
-  title: "Sentinel SOC | Security Operations Center",
-  description: "Monitor. Detect. Investigate. Protect. AI-assisted Security Operations Center platform.",
+  title: "Sentinel SOC | Open Security Operations Center",
+  description:
+    "Monitor. Detect. Investigate. Protect. Self-hostable Security Operations Center covering endpoint telemetry, vulnerability assessment, detection rules, threat intelligence, and evidence-grounded AI triage.",
+  keywords: [
+    "Security Operations Center",
+    "SOC",
+    "SIEM",
+    "Vulnerability Assessment",
+    "Threat Intelligence",
+    "Incident Response",
+    "Sentinel SOC",
+  ],
+  openGraph: {
+    title: "Sentinel SOC | Open Security Operations Center",
+    description:
+      "Self-hostable Security Operations Center with endpoint telemetry, CVE/KEV correlation, detection rules, threat intelligence, and evidence-grounded AI Copilot.",
+    type: "website",
+  },
   icons: {
     icon: [
       { url: "/favicon.ico", sizes: "any" },
@@ -27,9 +44,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className="bg-[#090D16] text-slate-100 antialiased min-h-screen">
-        <AuthProvider>{children}</AuthProvider>
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <body className="antialiased min-h-screen">
+        <ThemeProvider>
+          <AuthProvider>{children}</AuthProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

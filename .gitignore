@@ -60,9 +60,17 @@ sentinel.db.bak*
 sentinel_sensor_buffer.db
 sentinel_sensor_buffer.db*
 
+# Belt-and-suspenders: exclude runtime var directory (backups, pid files, etc.)
+var/
+var/backups/
+*.dump
+*.dump.enc
+
 # Application & Sensor Runtime Logs
 logs/
 *.log
+*.bak_audit
+test_results_*.txt
 sentinel_sensor.log
 sentinel_sensor.log*
 npm-debug.log*
@@ -79,6 +87,9 @@ sensor/config.yaml
 .env
 .env.*
 !.env.example
+!.env.staging.example
+!frontend/.env.example
+.sentinel_dev_keys*
 *.pem
 *.key
 *.crt
@@ -90,6 +101,8 @@ node_modules/
 frontend/node_modules/
 .next/
 frontend/.next/
+frontend/.next-verify/
+frontend/.next-playwright/
 out/
 frontend/out/
 .pnp

@@ -241,7 +241,7 @@ Database schema definitions are tracked and versioned using Alembic:
 To protect against IP spoofing and header injection in containerized and cloud environments:
 1. **Perimeter Verification:** The backend inspects the socket client address of incoming requests against `TRUSTED_PROXIES` (configured via CIDRs or individual IPs).
 2. **Header Sanitization:** When a request originates from an untrusted peer address, `X-Forwarded-For` and `X-Real-IP` headers are ignored, preventing malicious attackers from spoofing their origin in audit trails or rate limiters.
-3. **Uvicorn Forwarded Proxy Flags:** Production Docker configurations run Uvicorn with `--proxy-headers` and `--forwarded-allow-ips=*`, delegating fine-grained IP validation to Sentinel's internal security middleware.
+3. **Uvicorn Forwarded Proxy Flags:** Production Docker configurations run Uvicorn with `--proxy-headers` and `--forwarded-allow-ips="${TRUSTED_PROXIES:-127.0.0.1,::1}"`, delegating fine-grained IP validation to Sentinel's internal security middleware. Set `TRUSTED_PROXIES` to the actual proxy IP or RFC1918 CIDR; **wildcard `*` is explicitly rejected at application startup**.
 
 ---
 

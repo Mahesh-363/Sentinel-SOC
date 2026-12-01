@@ -32,9 +32,47 @@ class SecurityEventOut(BaseModel):
     source_port: Optional[int]
     destination_port: Optional[int]
     protocol: Optional[str]
+    external_event_id: Optional[str] = None
+    source_channel: Optional[str] = None
+    source_type: Optional[str] = None
+    source_record_id: Optional[str] = None
+    dedup_hash: Optional[str] = None
+    normalized_event_type: Optional[str] = None
+    event_category: Optional[str] = None
+    source_hostname: Optional[str] = None
+    processing_status: Optional[str] = None
+    redacted_fields_json: Optional[str] = None
+    raw_payload: Optional[str] = None
+    metadata_json: Optional[str] = None
     is_simulated: bool
     timestamp: UTCDatetime
     created_at: UTCDatetime
+
+
+class SecurityEventSearchResponse(BaseModel):
+    items: List[SecurityEventOut]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class SecurityEventBucketOut(BaseModel):
+    name: str
+    count: int
+
+
+class SecurityEventTrendOut(BaseModel):
+    bucket: str
+    count: int
+
+
+class SecurityEventSummaryOut(BaseModel):
+    total_events: int
+    hours: int
+    severity_distribution: List[SecurityEventBucketOut]
+    source_distribution: List[SecurityEventBucketOut]
+    volume_trend: List[SecurityEventTrendOut]
 
 class ThreatIndicatorCreate(BaseModel):
     indicator_type: str  # IPv4, IPv6, Domain, Hash

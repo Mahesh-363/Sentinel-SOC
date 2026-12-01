@@ -37,6 +37,8 @@ class ResponseExecution(Base):
     # Statuses: "Pending Approval", "Approved", "Executing", "Completed", "Failed", "Rejected"
     approved_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     approved_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    approval_consumed = Column(Boolean, default=False, nullable=False)
     execution_log = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     completed_at = Column(DateTime, nullable=True)

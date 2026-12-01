@@ -20,6 +20,14 @@ class AWSAccountOut(BaseModel):
     external_id: Optional[str] = None
     region: str
     is_active: bool
+    connection_status: str = "UNVERIFIED"
+    verified_arn: Optional[str] = None
+    last_scan_status: Optional[str] = None
+    last_scan_error: Optional[str] = None
+    last_successful_scan_at: Optional[UTCDatetime] = None
+    service_status_json: Optional[str] = None
+    is_simulated: bool = False
+    is_demo: bool = False
     last_synced: Optional[UTCDatetime] = None
     created_at: UTCDatetime
 
@@ -50,4 +58,5 @@ class AWSResourceOut(BaseModel):
     arn: Optional[str] = None
     region: str
     compliance_status: str
+    is_simulated: bool = False
     last_scanned_at: UTCDatetime

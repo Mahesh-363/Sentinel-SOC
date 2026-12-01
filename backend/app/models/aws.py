@@ -17,6 +17,14 @@ class AWSAccount(Base):
     external_id = Column(String(100), nullable=True)
     region = Column(String(50), default="us-east-1", nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    connection_status = Column(String(32), default="UNVERIFIED", nullable=False)
+    verified_arn = Column(String(255), nullable=True)
+    last_scan_status = Column(String(32), nullable=True)
+    last_scan_error = Column(Text, nullable=True)
+    last_successful_scan_at = Column(DateTime, nullable=True)
+    service_status_json = Column(Text, nullable=True)
+    is_simulated = Column(Boolean, default=False, nullable=False)
+    is_demo = Column(Boolean, default=False, nullable=False, index=True)
     last_synced = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -34,6 +42,7 @@ class AWSFinding(Base):
     remediation_guidance = Column(Text, nullable=True)
     raw_finding_json = Column(Text, nullable=True)
     is_simulated = Column(Boolean, default=False, nullable=False)
+    is_demo = Column(Boolean, default=False, nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 class AWSResource(Base):
@@ -52,4 +61,6 @@ class AWSResource(Base):
     region = Column(String(50), default="us-east-1", nullable=False)
     configuration_json = Column(Text, nullable=True)
     compliance_status = Column(String(50), default="Compliant", nullable=False)  # Compliant, Non-Compliant
+    is_simulated = Column(Boolean, default=False, nullable=False)
+    is_demo = Column(Boolean, default=False, nullable=False, index=True)
     last_scanned_at = Column(DateTime, default=datetime.utcnow, nullable=False)

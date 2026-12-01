@@ -1,11 +1,12 @@
 import json
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Response, status, Query
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.core.dependencies import get_current_org, require_role
+from backend.app.core.pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, set_pagination_headers
 from backend.app.models.auth import Organization
 from backend.app.models.assets import Asset
 from backend.app.schemas.assets import AssetCreate, AssetUpdate, AssetOut
@@ -14,20 +15,33 @@ router = APIRouter(prefix="/assets", tags=["Assets"])
 
 @router.get("", response_model=List[AssetOut])
 def list_assets(
+    response: Response,
     os_family: Optional[str] = None,
     asset_type: Optional[str] = None,
     health_status: Optional[str] = None,
+    limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    offset: int = Query(default=0, ge=0),
     org: Organization = Depends(get_current_org),
     db: Session = Depends(get_db)
 ):
-    query = db.query(Asset).filter(Asset.organization_id == org.id)
+    query = db.query(Asset).filter(
+        Asset.organization_id == org.id,
+        Asset.is_demo == org.demo_mode_enabled,
+    )
     if os_family:
         query = query.filter(Asset.os_family == os_family)
     if asset_type:
         query = query.filter(Asset.asset_type == asset_type)
     if health_status:
         query = query.filter(Asset.health_status == health_status)
-    assets = query.order_by(Asset.last_seen.desc()).all()
+    total = query.count()
+    set_pagination_headers(response, total=total, limit=limit, offset=offset)
+    assets = (
+        query.order_by(Asset.last_seen.desc(), Asset.id.asc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
     
     # Compute dynamic risk score and level
     from backend.app.core.risk_engine import calculate_asset_risk_score

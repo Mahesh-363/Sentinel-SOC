@@ -21,7 +21,8 @@ class Asset(Base):
     public_ip = Column(String(45), nullable=True, index=True)
     health_status = Column(String(50), default="unknown", nullable=False)  # online, offline, warning, critical, unknown
     risk_level = Column(String(50), default="Low", nullable=False)  # Low, Medium, High, Critical
-    risk_score = Column(Integer, default=15, nullable=False)  # 0 to 100
+    risk_score = Column(Integer, default=0, nullable=False)  # 0 to 100
+    is_demo = Column(Boolean, default=False, nullable=False, index=True)
     last_seen = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
@@ -45,16 +46,32 @@ class Sensor(Base):
     is_token_used = Column(Boolean, default=False, nullable=False)
     api_key_hash = Column(String(128), nullable=True, index=True)
     
-    # Capabilities (JSON string: {"host_metrics": "Available", "connections": "Available", "security_logs": "Permission required", "network_discovery": "Available"})
+    # Capabilities & Per-Sensor Governance
+    # e.g. {"system_metrics": "Available", "security_logs": "requires administrator"}
     capabilities = Column(Text, nullable=True)
-    pending_commands = Column(Text, nullable=True)  # JSON list of queued dispatch commands: [{"id": "...", "action": "...", "params": {}}]
+    permissions_json = Column(Text, nullable=True)
+    scan_scope_json = Column(Text, nullable=True)
+    desired_version = Column(String(50), nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    revoked_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     error_message = Column(Text, nullable=True)
     last_heartbeat = Column(DateTime, nullable=True, index=True)
+    last_telemetry_at = Column(DateTime, nullable=True, index=True)
+    monitoring_status = Column(String(32), default="Stopped", nullable=False)  # Running | Stopped | Error
+    monitoring_status_detail = Column(Text, nullable=True)
+    monitoring_status_updated_at = Column(DateTime, nullable=True)
+    is_demo = Column(Boolean, default=False, nullable=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
     asset = relationship("Asset", back_populates="sensors")
     heartbeats = relationship("SensorHeartbeat", back_populates="sensor", cascade="all, delete-orphan")
+
+    @property
+    def update_available(self) -> bool:
+        from backend.app.config import settings
+        target = self.desired_version or settings.SENSOR_LATEST_VERSION
+        return bool(self.version and target and self.version != target)
 
 class SensorHeartbeat(Base):
     __tablename__ = "sensor_heartbeats"

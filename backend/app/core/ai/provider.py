@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from abc import ABC, abstractmethod
@@ -36,12 +37,12 @@ class BaseAIProvider(ABC):
 class GeminiFreeProvider(BaseAIProvider):
     """
     Connects to the official Google Gemini API using an eligible Free Tier API key.
-    Includes timeout, retry, and clear quota exhaustion handling.
+    Includes timeout, bounded retry, header-based key auth, and clear quota/error handling.
     """
     def __init__(self, api_key: str, model: str = "gemini-1.5-flash"):
         self.api_key = api_key
         self.model = model
-        self.endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
+        self.endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
 
     def health_check(self) -> Dict[str, Any]:
         if not self.api_key or self.api_key.startswith("your-"):
@@ -63,7 +64,6 @@ class GeminiFreeProvider(BaseAIProvider):
                 "status": "disabled"
             }
 
-        # Build contents array
         contents = []
         if conversation_history:
             for item in conversation_history:
@@ -81,11 +81,15 @@ class GeminiFreeProvider(BaseAIProvider):
                 "maxOutputTokens": 2048
             }
         }
+        headers = {"x-goog-api-key": self.api_key, "Content-Type": "application/json"}
 
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                res = await client.post(self.endpoint, json=payload)
-                
+        last_error_status = "unavailable"
+        last_error_msg = "AI service temporarily unavailable."
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    res = await client.post(self.endpoint, json=payload, headers=headers)
+
                 if res.status_code == 429:
                     logger.warning("Gemini API rate limit or quota exceeded.")
                     return {
@@ -95,9 +99,23 @@ class GeminiFreeProvider(BaseAIProvider):
                         "tokens_used": 0,
                         "status": "quota_exhausted"
                     }
-                
+
+                if res.status_code in (401, 403):
+                    logger.warning("Gemini API authentication failed (HTTP %s).", res.status_code)
+                    return {
+                        "content": f"AI provider authentication failed (HTTP {res.status_code}). Check GEMINI_API_KEY configuration. Core Sentinel SOC features remain active.",
+                        "provider": "gemini",
+                        "model": self.model,
+                        "tokens_used": 0,
+                        "status": "unavailable"
+                    }
+
+                if res.status_code in (502, 503, 504) and attempt == 0:
+                    await asyncio.sleep(0.25)
+                    continue
+
                 if res.status_code != 200:
-                    logger.error(f"Gemini API returned error: {res.status_code} - {res.text}")
+                    logger.error("Gemini API returned error: HTTP %s", res.status_code)
                     return {
                         "content": f"AI service returned HTTP {res.status_code}. Core Sentinel SOC features remain active.",
                         "provider": "gemini",
@@ -105,41 +123,79 @@ class GeminiFreeProvider(BaseAIProvider):
                         "tokens_used": 0,
                         "status": "unavailable"
                     }
-                
-                data = res.json()
+
+                try:
+                    data = res.json()
+                except ValueError:
+                    return {
+                        "content": "AI provider returned malformed JSON output. Core Sentinel SOC features remain active.",
+                        "provider": "gemini",
+                        "model": self.model,
+                        "tokens_used": 0,
+                        "status": "unavailable"
+                    }
+
+                if not isinstance(data, dict):
+                    return {
+                        "content": "AI provider returned unexpected response structure. Core Sentinel SOC features remain active.",
+                        "provider": "gemini",
+                        "model": self.model,
+                        "tokens_used": 0,
+                        "status": "unavailable"
+                    }
+
                 text = ""
                 candidates = data.get("candidates", [])
-                if candidates and "content" in candidates[0]:
-                    parts = candidates[0]["content"].get("parts", [])
-                    text = "".join([p.get("text", "") for p in parts])
-                
-                usage = data.get("usageMetadata", {})
-                total_tokens = usage.get("totalTokenCount", len(text.split()))
+                if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict):
+                    content_obj = candidates[0].get("content", {})
+                    if isinstance(content_obj, dict):
+                        parts = content_obj.get("parts", [])
+                        if isinstance(parts, list):
+                            text = "".join([p.get("text", "") for p in parts if isinstance(p, dict)])
 
+                if not text:
+                    return {
+                        "content": "AI provider returned empty or malformed candidate content. Core Sentinel SOC features remain active.",
+                        "provider": "gemini",
+                        "model": self.model,
+                        "tokens_used": 0,
+                        "status": "unavailable"
+                    }
+
+                usage = data.get("usageMetadata", {}) if isinstance(data.get("usageMetadata"), dict) else {}
+                total_tokens = usage.get("totalTokenCount", len(text.split()))
                 return {
-                    "content": text or "No response generated by model.",
+                    "content": text,
                     "provider": "gemini",
                     "model": self.model,
                     "tokens_used": total_tokens,
                     "status": "success"
                 }
-        except httpx.TimeoutException:
-            return {
-                "content": "AI request timed out. Core Sentinel SOC monitoring remains operational.",
-                "provider": "gemini",
-                "model": self.model,
-                "tokens_used": 0,
-                "status": "unavailable"
-            }
-        except Exception as e:
-            logger.error(f"Error calling Gemini: {e}")
-            return {
-                "content": f"AI temporarily unavailable: {str(e)}. Core Sentinel SOC functionality is unaffected.",
-                "provider": "gemini",
-                "model": self.model,
-                "tokens_used": 0,
-                "status": "unavailable"
-            }
+            except httpx.TimeoutException:
+                last_error_status = "unavailable"
+                last_error_msg = "AI request timed out. Core Sentinel SOC monitoring remains operational."
+                if attempt == 0:
+                    await asyncio.sleep(0.25)
+                    continue
+            except httpx.TransportError:
+                last_error_status = "unavailable"
+                last_error_msg = "AI provider network transport error. Core Sentinel SOC functionality is unaffected."
+                if attempt == 0:
+                    await asyncio.sleep(0.25)
+                    continue
+            except Exception as exc:
+                logger.error("Unexpected error calling Gemini: %s", type(exc).__name__)
+                last_error_status = "unavailable"
+                last_error_msg = "AI temporarily unavailable. Core Sentinel SOC functionality is unaffected."
+                break
+
+        return {
+            "content": last_error_msg,
+            "provider": "gemini",
+            "model": self.model,
+            "tokens_used": 0,
+            "status": last_error_status
+        }
 
 class LocalAIProvider(BaseAIProvider):
     """
@@ -174,8 +230,18 @@ class LocalAIProvider(BaseAIProvider):
             async with httpx.AsyncClient(timeout=45.0) as client:
                 res = await client.post(f"{self.base_url}/chat/completions", json=payload)
                 if res.status_code == 200:
-                    data = res.json()
-                    content = data["choices"][0]["message"]["content"]
+                    try:
+                        data = res.json()
+                        choices = data.get("choices", [])
+                        content = choices[0]["message"]["content"]
+                    except (ValueError, KeyError, IndexError, TypeError):
+                        return {
+                            "content": "Local AI model returned malformed output. Sentinel SOC core features remain active.",
+                            "provider": "local",
+                            "model": self.model,
+                            "tokens_used": 0,
+                            "status": "unavailable"
+                        }
                     tokens = data.get("usage", {}).get("total_tokens", len(content.split()))
                     return {
                         "content": content,
@@ -191,7 +257,7 @@ class LocalAIProvider(BaseAIProvider):
                     "tokens_used": 0,
                     "status": "unavailable"
                 }
-        except Exception as e:
+        except Exception:
             return {
                 "content": f"Local AI model server unreachable at {self.base_url}. Sentinel SOC core monitoring remains fully active.",
                 "provider": "local",
@@ -233,14 +299,25 @@ class FallbackAIProvider(BaseAIProvider):
 def get_ai_provider() -> BaseAIProvider:
     """
     Factory that returns the configured free-tier or local AI provider.
+    Explicit AI_PROVIDER settings ('local', 'fallback', 'none', 'gemini') take precedence.
     """
     provider_type = (settings.AI_PROVIDER or "").lower().strip()
-    
-    if provider_type == "gemini" or (settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("your-")):
-        if settings.GEMINI_API_KEY:
-            return GeminiFreeProvider(api_key=settings.GEMINI_API_KEY, model=settings.GEMINI_MODEL)
-            
+    has_valid_gemini_key = bool(
+        settings.GEMINI_API_KEY and not settings.GEMINI_API_KEY.startswith("your-")
+    )
+
     if provider_type == "local":
         return LocalAIProvider(base_url=settings.LOCAL_AI_BASE_URL, model=settings.LOCAL_AI_MODEL)
-        
+
+    if provider_type in ("fallback", "none"):
+        return FallbackAIProvider()
+
+    if provider_type == "gemini":
+        if has_valid_gemini_key:
+            return GeminiFreeProvider(api_key=settings.GEMINI_API_KEY, model=settings.GEMINI_MODEL)
+        return FallbackAIProvider()
+
+    if has_valid_gemini_key:
+        return GeminiFreeProvider(api_key=settings.GEMINI_API_KEY, model=settings.GEMINI_MODEL)
+
     return FallbackAIProvider()

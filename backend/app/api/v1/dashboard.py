@@ -32,13 +32,19 @@ def get_dashboard_stats(
     past_24h = now - timedelta(hours=24)
 
     # 1. Assets count and fleet risk metrics
-    assets = db.query(Asset).filter(Asset.organization_id == org.id).all()
+    assets = db.query(Asset).filter(
+        Asset.organization_id == org.id,
+        Asset.is_demo == org.demo_mode_enabled,
+    ).all()
     total_assets = len(assets)
-    fleet_average_risk_score = int(sum(getattr(a, 'risk_score', 15) for a in assets) / total_assets) if total_assets > 0 else 15
-    high_risk_assets_count = sum(1 for a in assets if getattr(a, 'risk_score', 15) >= 60)
+    fleet_average_risk_score = int(sum(getattr(a, 'risk_score', 0) for a in assets) / total_assets) if total_assets > 0 else 0
+    high_risk_assets_count = sum(1 for a in assets if getattr(a, 'risk_score', 0) >= 60)
 
     # 2. Sensors count dynamically evaluated against heartbeat timeout
-    all_sensors = db.query(Sensor).filter(Sensor.organization_id == org.id).all()
+    all_sensors = db.query(Sensor).filter(
+        Sensor.organization_id == org.id,
+        Sensor.is_demo == org.demo_mode_enabled,
+    ).all()
     online_sensors = 0
     offline_sensors = 0
     pending_sensors = 0
@@ -60,10 +66,12 @@ def get_dashboard_stats(
     # 3. Security events in 24h (total, genuine, simulated)
     total_events_24h = db.query(SecurityEvent).filter(
         SecurityEvent.organization_id == org.id,
+        SecurityEvent.is_demo == org.demo_mode_enabled,
         SecurityEvent.timestamp >= past_24h
     ).count()
     simulated_events_24h = db.query(SecurityEvent).filter(
         SecurityEvent.organization_id == org.id,
+        SecurityEvent.is_demo == org.demo_mode_enabled,
         SecurityEvent.is_simulated == True,
         SecurityEvent.timestamp >= past_24h
     ).count()
@@ -72,6 +80,7 @@ def get_dashboard_stats(
     # 4. Critical & High Alerts
     critical_high_alerts = db.query(DetectionResult).filter(
         DetectionResult.organization_id == org.id,
+        DetectionResult.is_demo == org.demo_mode_enabled,
         DetectionResult.severity.in_(["Critical", "High"]),
         DetectionResult.status.in_(["Open", "In Review"])
     ).count()
@@ -79,20 +88,29 @@ def get_dashboard_stats(
     # 5. Open Incidents (total, genuine, simulated)
     open_incidents = db.query(Incident).filter(
         Incident.organization_id == org.id,
+        Incident.is_demo == org.demo_mode_enabled,
         Incident.status.in_(["New", "Acknowledged", "Investigating", "Contained"])
     ).count()
     simulated_incidents_count = db.query(Incident).filter(
         Incident.organization_id == org.id,
+        Incident.is_demo == org.demo_mode_enabled,
         Incident.is_simulated == True
     ).count()
     genuine_incidents_count = db.query(Incident).filter(
         Incident.organization_id == org.id,
+        Incident.is_demo == org.demo_mode_enabled,
         Incident.is_simulated == False
     ).count()
 
     # 6. Network devices & AWS findings
-    network_devices_count = db.query(NetworkDevice).filter(NetworkDevice.organization_id == org.id).count()
-    aws_findings_count = db.query(AWSFinding).filter(AWSFinding.organization_id == org.id).count()
+    network_devices_count = db.query(NetworkDevice).filter(
+        NetworkDevice.organization_id == org.id,
+        NetworkDevice.is_demo == org.demo_mode_enabled,
+    ).count()
+    aws_findings_count = db.query(AWSFinding).filter(
+        AWSFinding.organization_id == org.id,
+        AWSFinding.is_demo == org.demo_mode_enabled,
+    ).count()
 
     # 7. Severity distribution of recent events
     severities = ["Critical", "High", "Medium", "Low", "Informational"]
@@ -100,6 +118,7 @@ def get_dashboard_stats(
     for sev in severities:
         count = db.query(SecurityEvent).filter(
             SecurityEvent.organization_id == org.id,
+            SecurityEvent.is_demo == org.demo_mode_enabled,
             SecurityEvent.severity == sev,
             SecurityEvent.timestamp >= past_24h
         ).count()
@@ -112,6 +131,7 @@ def get_dashboard_stats(
         bucket_end = now - timedelta(hours=h)
         cnt = db.query(SecurityEvent).filter(
             SecurityEvent.organization_id == org.id,
+            SecurityEvent.is_demo == org.demo_mode_enabled,
             SecurityEvent.timestamp >= bucket_start,
             SecurityEvent.timestamp < bucket_end
         ).count()
@@ -123,6 +143,7 @@ def get_dashboard_stats(
     # 9. Recent suspicious IPs observed
     recent_suspicious = db.query(DetectionResult).filter(
         DetectionResult.organization_id == org.id,
+        DetectionResult.is_demo == org.demo_mode_enabled,
         DetectionResult.related_ip != None
     ).order_by(DetectionResult.timestamp.desc()).limit(6).all()
     
@@ -138,7 +159,8 @@ def get_dashboard_stats(
 
     # 10. Recent security activity feed
     recent_events = db.query(SecurityEvent).filter(
-        SecurityEvent.organization_id == org.id
+        SecurityEvent.organization_id == org.id,
+        SecurityEvent.is_demo == org.demo_mode_enabled,
     ).order_by(SecurityEvent.timestamp.desc()).limit(8).all()
     
     activity = []
@@ -168,7 +190,7 @@ def get_dashboard_stats(
         "database": {"status": "ONLINE", "dialect": db.bind.dialect.name},
         "redis": {"status": "ONLINE" if settings.REDIS_ENABLED else "LOCAL_FALLBACK", "enabled": settings.REDIS_ENABLED},
         "abuseipdb": {"status": "ONLINE" if settings.ABUSEIPDB_API_KEY else "NOT CONFIGURED"},
-        "email_delivery": {"status": "ONLINE" if settings.EMAIL_ENABLED else "NOT CONFIGURED (DEV MOCK)"},
+        "email_delivery": {"status": "ONLINE" if settings.EMAIL_ENABLED else "NOT CONFIGURED"},
         "aws_cloud": {"status": "ONLINE" if settings.AWS_ENABLED else "NOT CONFIGURED"}
     }
 
@@ -187,6 +209,7 @@ def get_dashboard_stats(
         genuine_incidents_count=genuine_incidents_count,
         fleet_average_risk_score=fleet_average_risk_score,
         high_risk_assets_count=high_risk_assets_count,
+        is_demo=org.demo_mode_enabled,
         severity_distribution=severity_distribution,
         event_trend_24h=event_trend,
         recent_suspicious_ips=suspicious_ips,

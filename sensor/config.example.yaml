@@ -15,8 +15,10 @@ auth:
 collection:
   heartbeat_interval_seconds: 30
   telemetry_interval_seconds: 60
+  posture_interval_seconds: 300
   enable_device_discovery: true
   enable_security_logs: true
+  enable_posture_checks: true
   enable_connection_monitoring: true
   max_connections_sample: 50
 

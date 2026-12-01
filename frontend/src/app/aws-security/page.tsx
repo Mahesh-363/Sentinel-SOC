@@ -50,6 +50,8 @@ export default function AwsSecurityPage() {
   // Loading states
   const [loadingFixtures, setLoadingFixtures] = useState(false);
   const [fixtureSuccessMsg, setFixtureSuccessMsg] = useState<string | null>(null);
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [accountActionMsg, setAccountActionMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadData = async () => {
     try {
@@ -140,6 +142,39 @@ export default function AwsSecurityPage() {
     }
   };
 
+  const handleVerifyAccount = async (accountId: string) => {
+    setActionLoadingId(accountId);
+    setAccountActionMsg(null);
+    try {
+      const res = await fetchApi(`/aws/accounts/${accountId}/verify`, { method: "POST" });
+      setAccountActionMsg({ type: "ok", text: `Verified STS identity: ${res.arn}` });
+      loadData();
+    } catch (err: any) {
+      setAccountActionMsg({ type: "err", text: `Verification failed: ${err.message}` });
+      loadData();
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleScanAccount = async (accountId: string) => {
+    setActionLoadingId(accountId);
+    setAccountActionMsg(null);
+    try {
+      const res = await fetchApi(`/aws/accounts/${accountId}/scan`, { method: "POST" });
+      setAccountActionMsg({
+        type: "ok",
+        text: `Live scan ${res.status}: ${res.live_findings_count} findings, ${res.resources_scanned} resources.`,
+      });
+      loadData();
+    } catch (err: any) {
+      setAccountActionMsg({ type: "err", text: `Live scan failed: ${err.message}` });
+      loadData();
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
   const filteredFindings = serviceFilter === "ALL"
     ? findings
     : findings.filter((f) => f.service?.toUpperCase() === serviceFilter);
@@ -150,7 +185,7 @@ export default function AwsSecurityPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-              <Cloud className="w-5 h-5 text-cyan-400" />
+              <Cloud className="w-5 h-5 text-sky-300" />
               AWS Cloud Security &amp; Findings
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -160,22 +195,22 @@ export default function AwsSecurityPage() {
           <div className="flex flex-wrap items-center gap-3">
             <button
               onClick={handleOpenPolicyModal}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400 text-xs font-semibold"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-300 hover:text-sky-300 text-xs font-semibold"
             >
-              <Key className="w-3.5 h-3.5 text-cyan-400" />
+              <Key className="w-3.5 h-3.5 text-sky-300" />
               <span>IAM Policy Template</span>
             </button>
             <button
               onClick={handleLoadAllFixtures}
               disabled={loadingFixtures}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950 border border-cyan-800 text-cyan-300 hover:bg-cyan-900/60 text-xs font-semibold disabled:opacity-50 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-400/10 border border-sky-300/25 text-sky-300 hover:bg-cyan-900/60 text-xs font-semibold disabled:opacity-50 transition-colors"
             >
-              {loadingFixtures ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 text-cyan-400" />}
+              {loadingFixtures ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 text-sky-300" />}
               <span>Load Zero-Cost Fixtures</span>
             </button>
             <button
               onClick={() => setRegisterModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-300 hover:bg-sky-200 text-slate-950 text-xs font-semibold"
             >
               <Plus className="w-4 h-4" />
               <span>Connect Account</span>
@@ -184,8 +219,8 @@ export default function AwsSecurityPage() {
         </div>
 
         {/* Free-Tier Safety Banner */}
-        <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-300 flex items-start gap-3">
-          <Info className="w-5 h-5 text-cyan-400 flex-shrink-0 mt-0.5" />
+        <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs text-slate-300 flex items-start gap-3">
+          <Info className="w-5 h-5 text-sky-300 flex-shrink-0 mt-0.5" />
           <div className="space-y-1">
             <span className="font-semibold text-slate-200">Zero Cost AWS Integration Architecture:</span>
             <p className="text-slate-400 leading-relaxed">
@@ -203,7 +238,7 @@ export default function AwsSecurityPage() {
 
         {/* Status Metrics Cards */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800">
+          <div className="p-4 rounded-2xl soc-glass-panel">
             <div className="text-[11px] text-slate-400 uppercase font-semibold">Integration Status</div>
             <div className="text-base font-bold text-slate-200 mt-1 flex items-center gap-2">
               <span className={`w-2.5 h-2.5 rounded-full ${accounts.length > 0 ? "bg-emerald-400" : "bg-slate-500"}`} />
@@ -212,19 +247,21 @@ export default function AwsSecurityPage() {
             <p className="text-[11px] text-slate-500 mt-1">{status?.message || "AssumeRole ready"}</p>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800">
+          <div className="p-4 rounded-2xl soc-glass-panel">
             <div className="text-[11px] text-slate-400 uppercase font-semibold">Connected Accounts</div>
             <div className="text-lg font-bold text-slate-200 mt-1 font-mono">{accounts.length}</div>
-            <p className="text-[11px] text-slate-500 mt-1">Cross-account AssumeRole</p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              {status?.verified_accounts_count || 0} verified live / {status?.last_successful_scan_at ? `Last scan: ${formatLocalDateTime(status.last_successful_scan_at)}` : "No live scan yet"}
+            </p>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800">
+          <div className="p-4 rounded-2xl soc-glass-panel">
             <div className="text-[11px] text-slate-400 uppercase font-semibold">Security Findings</div>
-            <div className="text-lg font-bold text-cyan-400 mt-1 font-mono">{findings.length}</div>
+            <div className="text-lg font-bold text-sky-300 mt-1 font-mono">{findings.length}</div>
             <p className="text-[11px] text-slate-500 mt-1">GuardDuty / IAM / S3 findings</p>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800">
+          <div className="p-4 rounded-2xl soc-glass-panel">
             <div className="text-[11px] text-slate-400 uppercase font-semibold">Audited Resources</div>
             <div className="text-lg font-bold text-slate-200 mt-1 font-mono">{resources.length}</div>
             <p className="text-[11px] text-slate-500 mt-1">S3, EC2, IAM, Security Groups</p>
@@ -232,12 +269,12 @@ export default function AwsSecurityPage() {
         </div>
 
         {/* View Selection Tabs */}
-        <div className="flex border-b border-slate-800 text-xs font-semibold gap-6">
+        <div className="flex border-b border-white/[0.08] text-xs font-semibold gap-6">
           <button
             onClick={() => setActiveTab("findings")}
             className={`pb-3 border-b-2 transition-colors flex items-center gap-2 ${
               activeTab === "findings"
-                ? "border-cyan-400 text-cyan-300"
+                ? "border-cyan-400 text-sky-300"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -248,7 +285,7 @@ export default function AwsSecurityPage() {
             onClick={() => setActiveTab("resources")}
             className={`pb-3 border-b-2 transition-colors flex items-center gap-2 ${
               activeTab === "resources"
-                ? "border-cyan-400 text-cyan-300"
+                ? "border-cyan-400 text-sky-300"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -259,7 +296,7 @@ export default function AwsSecurityPage() {
             onClick={() => setActiveTab("accounts")}
             className={`pb-3 border-b-2 transition-colors flex items-center gap-2 ${
               activeTab === "accounts"
-                ? "border-cyan-400 text-cyan-300"
+                ? "border-cyan-400 text-sky-300"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -273,14 +310,14 @@ export default function AwsSecurityPage() {
           <div className="space-y-4">
             {/* Service Filters */}
             <div className="flex flex-wrap items-center gap-2">
-              {["ALL", "IAM", "S3", "SECURITYGROUP", "GUARDDUTY"].map((srv) => (
+              {["ALL", "IAM", "S3", "SECURITYGROUP", "GUARDDUTY", "SECURITYHUB"].map((srv) => (
                 <button
                   key={srv}
                   onClick={() => setServiceFilter(srv)}
                   className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
                     serviceFilter === srv
-                      ? "bg-cyan-500/15 text-cyan-300 border border-cyan-800"
-                      : "bg-[#0F172A] border border-slate-800 text-slate-400 hover:text-slate-200"
+                      ? "bg-cyan-500/15 text-sky-300 border border-cyan-800"
+                      : "soc-glass-panel text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   {srv === "ALL" ? "All Services" : srv}
@@ -288,11 +325,11 @@ export default function AwsSecurityPage() {
               ))}
             </div>
 
-            <div className="rounded-xl bg-[#0F172A] border border-slate-800 overflow-hidden shadow-sm">
+            <div className="rounded-2xl soc-glass-panel overflow-hidden shadow-sm">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="bg-slate-900/80 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider">
+                    <tr className="bg-white/[0.04] border-b border-white/[0.08] text-slate-400 font-semibold uppercase tracking-wider">
                       <th className="py-3 px-4">Service</th>
                       <th className="py-3 px-4">Finding Type</th>
                       <th className="py-3 px-4">Severity</th>
@@ -302,11 +339,11 @@ export default function AwsSecurityPage() {
                       <th className="py-3 px-4">Timestamp</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60">
+                  <tbody className="divide-y divide-white/[0.06]">
                     {filteredFindings.length > 0 ? (
                       filteredFindings.map((f) => (
-                        <tr key={f.id} className="hover:bg-slate-900/40 transition-colors">
-                          <td className="py-3 px-4 font-semibold text-cyan-300">{f.service}</td>
+                        <tr key={f.id} className="hover:bg-white/[0.03] transition-colors">
+                          <td className="py-3 px-4 font-semibold text-sky-300">{f.service}</td>
                           <td className="py-3 px-4 font-mono text-slate-200 text-[11px]">{f.finding_type}</td>
                           <td className="py-3 px-4">
                             <span
@@ -364,11 +401,11 @@ export default function AwsSecurityPage() {
 
         {/* TAB 2: Audited Resources Table */}
         {activeTab === "resources" && (
-          <div className="rounded-xl bg-[#0F172A] border border-slate-800 overflow-hidden shadow-sm">
+          <div className="rounded-2xl soc-glass-panel overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="bg-slate-900/80 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider">
+                  <tr className="bg-white/[0.04] border-b border-white/[0.08] text-slate-400 font-semibold uppercase tracking-wider">
                     <th className="py-3 px-4">Resource ID</th>
                     <th className="py-3 px-4">Name</th>
                     <th className="py-3 px-4">Type</th>
@@ -377,11 +414,11 @@ export default function AwsSecurityPage() {
                     <th className="py-3 px-4">Last Scanned</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className="divide-y divide-white/[0.06]">
                   {resources.length > 0 ? (
                     resources.map((r) => (
-                      <tr key={r.id} className="hover:bg-slate-900/40 transition-colors">
-                        <td className="py-3 px-4 font-mono text-cyan-300 text-[11px]">{r.resource_id}</td>
+                      <tr key={r.id} className="hover:bg-white/[0.03] transition-colors">
+                        <td className="py-3 px-4 font-mono text-sky-300 text-[11px]">{r.resource_id}</td>
                         <td className="py-3 px-4 font-medium text-slate-200">{r.resource_name}</td>
                         <td className="py-3 px-4 font-mono text-slate-400 text-[11px]">{r.resource_type}</td>
                         <td className="py-3 px-4 text-slate-400">{r.region}</td>
@@ -417,26 +454,99 @@ export default function AwsSecurityPage() {
         {/* TAB 3: Connected Accounts Table */}
         {activeTab === "accounts" && (
           <div className="space-y-4">
+            {accountActionMsg && (
+              <div
+                className={`p-3 rounded-lg text-xs border ${
+                  accountActionMsg.type === "ok"
+                    ? "bg-emerald-950/40 border-emerald-800 text-emerald-300"
+                    : "bg-red-950/40 border-red-800 text-red-300"
+                }`}
+              >
+                {accountActionMsg.text}
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {accounts.map((acc) => (
-                <div key={acc.id} className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 space-y-3 text-xs">
-                  <div className="flex items-center justify-between">
+              {accounts.map((acc) => {
+                let svcStatus: Record<string, any> | null = null;
+                try {
+                  if (acc.service_status_json) svcStatus = JSON.parse(acc.service_status_json);
+                } catch {
+                  svcStatus = null;
+                }
+                const connStatus = acc.connection_status || "UNVERIFIED";
+                return (
+                <div key={acc.id} className="p-5 rounded-2xl soc-glass-panel space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="font-bold text-slate-100 text-sm">{acc.account_name}</h3>
-                      <div className="text-[11px] text-cyan-400 font-mono mt-0.5">Account ID: {acc.account_id}</div>
+                      <div className="text-[11px] text-sky-300 font-mono mt-0.5">Account ID: {acc.account_id}</div>
                     </div>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-800">
-                      {acc.status}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                        acc.is_simulated
+                          ? "bg-purple-950 text-purple-300 border-purple-800"
+                          : "bg-cyan-950 text-sky-300 border-cyan-800"
+                      }`}>
+                        {acc.is_simulated ? "SIMULATED" : "LIVE"}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                        connStatus === "VERIFIED"
+                          ? "bg-emerald-950 text-emerald-300 border-emerald-800"
+                          : connStatus === "ERROR"
+                          ? "bg-red-950 text-red-300 border-red-800"
+                          : "bg-slate-900 text-slate-300 border-slate-700"
+                      }`}>
+                        {connStatus}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="space-y-1.5 text-slate-400 text-[11px]">
-                    <div>AssumeRole ARN: <span className="font-mono text-slate-200">{acc.role_arn}</span></div>
+                    <div>AssumeRole ARN: <span className="font-mono text-slate-200 break-all">{acc.role_arn}</span></div>
+                    {acc.verified_arn && (
+                      <div>Verified STS Identity: <span className="font-mono text-emerald-300 break-all">{acc.verified_arn}</span></div>
+                    )}
                     <div>Region: <span className="text-slate-300">{acc.region}</span></div>
-                    <div>Connected: <span className="text-slate-300">{formatLocalDateTime(acc.created_at)}</span></div>
+                    <div>Last Successful Scan: <span className="text-slate-300">{acc.last_successful_scan_at ? formatLocalDateTime(acc.last_successful_scan_at) : "Never"}</span></div>
+                    {acc.last_scan_error && (
+                      <div className="text-red-400">Error: {acc.last_scan_error}</div>
+                    )}
+                    {svcStatus && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {["guardduty", "securityhub", "s3", "iam"].map((k) => {
+                          const st = svcStatus?.[k]?.status;
+                          if (!st) return null;
+                          return (
+                            <span key={k} className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/10 font-mono text-[10px] text-slate-300">
+                              {k}: {st}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="pt-3 border-t border-slate-800 flex justify-end">
+                  <div className="pt-3 border-t border-slate-800 flex flex-wrap justify-end gap-2">
+                    {!acc.is_simulated && (
+                      <>
+                        <button
+                          onClick={() => handleVerifyAccount(acc.id)}
+                          disabled={actionLoadingId === acc.id}
+                          className="px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/10 text-slate-200 hover:border-cyan-500 font-medium text-xs flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-sky-300" />
+                          <span>Verify</span>
+                        </button>
+                        <button
+                          onClick={() => handleScanAccount(acc.id)}
+                          disabled={actionLoadingId === acc.id}
+                          className="px-3 py-1.5 rounded-lg bg-sky-400/10 border border-sky-300/25 text-sky-300 hover:bg-cyan-900/60 font-medium text-xs flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${actionLoadingId === acc.id ? "animate-spin" : ""}`} />
+                          <span>Scan Now</span>
+                        </button>
+                      </>
+                    )}
                     <button
                       onClick={() => handleDisconnectAccount(acc.id)}
                       className="px-3 py-1.5 rounded-lg bg-red-950/60 border border-red-900 text-red-300 hover:bg-red-900/60 font-medium text-xs flex items-center gap-1.5 transition-colors"
@@ -446,7 +556,8 @@ export default function AwsSecurityPage() {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -454,7 +565,7 @@ export default function AwsSecurityPage() {
         {/* Modal: Register AWS Account */}
         {registerModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-            <div className="w-full max-w-md rounded-xl border border-slate-800 bg-[#0B1120] p-6 shadow-2xl">
+            <div className="w-full max-w-md rounded-2xl soc-glass-panel p-6 shadow-2xl">
               <h2 className="text-base font-semibold text-slate-100 mb-1">Connect AWS Account via AssumeRole</h2>
               <p className="text-xs text-slate-400 mb-4">Provide the IAM Role ARN and External ID configured in your AWS account</p>
               <form onSubmit={handleRegisterAccount} className="space-y-4 text-xs">
@@ -467,7 +578,7 @@ export default function AwsSecurityPage() {
                     value={accId}
                     onChange={(e) => setAccId(e.target.value)}
                     placeholder="123456789012"
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60 font-mono"
                   />
                 </div>
                 <div>
@@ -478,7 +589,7 @@ export default function AwsSecurityPage() {
                     value={accName}
                     onChange={(e) => setAccName(e.target.value)}
                     placeholder="Production Core AWS"
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   />
                 </div>
                 <div>
@@ -489,7 +600,7 @@ export default function AwsSecurityPage() {
                     value={roleArn}
                     onChange={(e) => setRoleArn(e.target.value)}
                     placeholder="arn:aws:iam::123456789012:role/SentinelSOCReadOnlyRole"
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60 font-mono"
                   />
                 </div>
                 <div>
@@ -500,7 +611,7 @@ export default function AwsSecurityPage() {
                     value={extId}
                     onChange={(e) => setExtId(e.target.value)}
                     placeholder="e.g. sentinel-soc-org-secret"
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60 font-mono"
                   />
                 </div>
                 <div>
@@ -508,7 +619,7 @@ export default function AwsSecurityPage() {
                   <select
                     value={region}
                     onChange={(e) => setRegion(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   >
                     <option value="us-east-1">US East (N. Virginia) us-east-1</option>
                     <option value="us-west-2">US West (Oregon) us-west-2</option>
@@ -539,10 +650,10 @@ export default function AwsSecurityPage() {
         {/* Modal: IAM Policy Template */}
         {policyModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-            <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-[#0B1120] p-6 shadow-2xl space-y-4 text-xs">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="w-full max-w-2xl rounded-2xl soc-glass-panel p-6 shadow-2xl space-y-4 text-xs">
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
                 <div className="flex items-center gap-2">
-                  <Key className="w-4 h-4 text-cyan-400" />
+                  <Key className="w-4 h-4 text-sky-300" />
                   <h2 className="text-base font-semibold text-slate-100">Least-Privilege Read-Only IAM Policy</h2>
                 </div>
                 <button
@@ -562,13 +673,13 @@ export default function AwsSecurityPage() {
                   <span className="font-semibold text-slate-300">Policy Document (JSON):</span>
                   <button
                     onClick={handleCopyPolicy}
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 flex items-center gap-1 text-[11px]"
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 flex items-center gap-1 text-[11px]"
                   >
                     {copiedPolicy ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedPolicy ? "Copied!" : "Copy JSON"}</span>
                   </button>
                 </div>
-                <pre className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-cyan-300 max-h-72 overflow-y-auto">
+                <pre className="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.08] text-[11px] font-mono text-sky-300 max-h-72 overflow-y-auto">
                   {policyData ? JSON.stringify(policyData.policy_json, null, 2) : "Loading policy..."}
                 </pre>
               </div>

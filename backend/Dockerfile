@@ -18,8 +18,10 @@ COPY backend /app/backend
 COPY alembic.ini /app/alembic.ini
 COPY alembic /app/alembic
 
-# Create log directory for persistent volume mount
-RUN mkdir -p /app/logs
+# Create non-root user and log/evidence directories
+RUN useradd -m -u 10001 sentinel && mkdir -p /app/logs /app/var/evidence && chown -R sentinel:sentinel /app
+
+USER sentinel
 
 # Environment defaults
 ENV PYTHONUNBUFFERED=1 \
@@ -32,5 +34,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:${PORT:-8000}/health || exit 1
 
-# Start Uvicorn ASGI server with proxy header support
-CMD ["sh", "-c", "exec python -m uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=*"]
+# Start Uvicorn ASGI server with explicit trusted proxy header support
+CMD ["sh", "-c", "exec python -m uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=\"${TRUSTED_PROXIES:-127.0.0.1,::1}\""]

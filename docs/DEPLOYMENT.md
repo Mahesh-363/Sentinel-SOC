@@ -64,7 +64,7 @@ The root `docker-compose.yml` provides a turnkey production stack.
 ### 3.1 Docker Compose Services
 - **`postgres`:** PostgreSQL 16 Alpine container with persistent named volume `postgres_data` and healthcheck (`pg_isready`).
 - **`redis`:** Redis 7 Alpine container for threat intelligence caching.
-- **`backend`:** FastAPI application running Uvicorn with `--proxy-headers` and `--forwarded-allow-ips=*`. Depends on `postgres` and `redis` being healthy.
+- **`backend`:** FastAPI application running Uvicorn with `--proxy-headers` and `--forwarded-allow-ips="${TRUSTED_PROXIES:-127.0.0.1,::1}"`. The `TRUSTED_PROXIES` env var must be set to the actual reverse proxy IP or RFC1918 CIDR; **wildcards (`*`) are rejected by the application at startup**. Depends on `postgres` and `redis` being healthy.
 - **`frontend`:** Next.js 14 standalone container built with `ARG NEXT_PUBLIC_API_URL` to bake in the correct API endpoint.
 
 ### 3.2 Service Healthchecks

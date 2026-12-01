@@ -1,271 +1,329 @@
+"""Core authentication routes: registration, rate-limited login, password change, profile, memberships."""
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Request
-from pydantic import TypeAdapter, EmailStr, ValidationError
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
-from backend.app.database import get_db
+from backend.app.api.v1.auth_mfa import mfa_router
+from backend.app.api.v1.auth_security import get_user_org_summaries, security_router
+from backend.app.core.audit import get_client_ip, record_audit_log
+from backend.app.core.auth_service import (
+    create_user_session,
+    enforce_login_rate_limit,
+    enforce_registration_rate_limit,
+    record_login_attempt,
+    revoke_all_user_sessions,
+)
 from backend.app.config import settings
-from backend.app.core.security import hash_password, verify_password, create_access_token
 from backend.app.core.dependencies import get_current_user
-from backend.app.models.auth import User, Organization, OrganizationMembership, AuditLog
+from backend.app.core.detection_engine import seed_default_detection_rules
+from backend.app.core.mfa_service import (
+    clear_pending_mfa,
+    enforce_mfa_rate_limit,
+    fail_mfa_verification,
+    record_mfa_attempt,
+    set_no_store_headers,
+    verify_user_mfa_with_status,
+)
+from backend.app.core.security import create_access_token, hash_password, hash_token, verify_password
+from backend.app.database import get_db
+from backend.app.models.auth import Organization, OrganizationInvite, OrganizationMembership, User
 from backend.app.schemas.auth import (
-    UserRegister,
-    UserLogin,
-    TokenResponse,
-    UserOut,
     MembershipOut,
     PasswordChangeRequest,
     PasswordChangeResponse,
+    TokenResponse,
+    UserOut,
+    UserRegister,
 )
 
 email_validator = TypeAdapter(EmailStr)
-
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+router.include_router(security_router)
+router.include_router(mfa_router)
+
 
 @router.post("/register", response_model=TokenResponse)
-def register(payload: UserRegister, db: Session = Depends(get_db)):
-    # Check if user already exists
-    existing = db.query(User).filter(User.email == payload.email.lower().strip()).first()
-    if existing:
+def register(payload: UserRegister, request: Request, db: Session = Depends(get_db)):
+    client_ip = get_client_ip(request)
+    enforce_registration_rate_limit(db, client_ip)
+
+    if settings.INVITE_ONLY_REGISTRATION and not (payload.invite_token and payload.invite_token.strip()):
+        record_audit_log(
+            db,
+            action="REGISTRATION_BLOCKED_INVITE_ONLY",
+            target_type="Authentication",
+            ip_address=client_ip,
+            details="Blocked uninvited registration while INVITE_ONLY_REGISTRATION=True.",
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Registration requires a valid organization invitation.",
+        )
+
+    clean_email = payload.email.lower().strip()
+    if db.query(User).filter(User.email == clean_email).first():
+        record_audit_log(
+            db,
+            action="REGISTRATION_DUPLICATE_ATTEMPT",
+            target_type="Authentication",
+            ip_address=client_ip,
+            details="Blocked registration attempt using an existing email address.",
+        )
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A user with this email address already exists"
+            detail="Unable to complete registration with the provided details.",
         )
-    
-    # Check if this is the very first user (if so, grant Platform Admin)
-    user_count = db.query(User).count()
-    is_admin = user_count == 0
 
-    # Create user
+    acct_type = payload.account_type.strip().lower()
+    if acct_type not in ("individual", "organization"):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="account_type must be 'individual' or 'organization'")
+
+    is_admin = db.query(User).count() == 0
     user = User(
-        email=payload.email.lower().strip(),
+        email=clean_email,
         hashed_password=hash_password(payload.password),
         full_name=payload.full_name.strip(),
+        account_type=acct_type,
         is_active=True,
-        is_platform_admin=is_admin
+        is_platform_admin=is_admin,
     )
     db.add(user)
     db.flush()
 
-    # Create initial Organization
-    org_name = payload.organization_name or f"{user.full_name}'s Org"
-    slug = re.sub(r'[^a-z0-9]+', '-', org_name.lower()).strip('-')
-    if not slug:
-        slug = f"org-{user.id[:8]}"
-    
-    # Ensure slug uniqueness
-    existing_org = db.query(Organization).filter(Organization.slug == slug).first()
-    if existing_org:
-        slug = f"{slug}-{user.id[:4]}"
+    primary_org_id: Optional[str] = None
+    if payload.invite_token:
+        invite = db.query(OrganizationInvite).filter(
+            OrganizationInvite.token_hash == hash_token(payload.invite_token.strip()),
+            OrganizationInvite.status == "pending",
+        ).first()
+        if not invite or invite.expires_at <= datetime.utcnow() or invite.email.lower() != clean_email:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid, expired, or mismatched invite token")
+        db.add(OrganizationMembership(user_id=user.id, organization_id=invite.organization_id, role=invite.role))
+        invite.status = "accepted"
+        invite.accepted_at = datetime.utcnow()
+        primary_org_id = invite.organization_id
+        record_audit_log(
+            db,
+            action="ORG_INVITE_ACCEPTED",
+            organization_id=invite.organization_id,
+            user_id=user.id,
+            user_email=user.email,
+            target_type="OrganizationInvite",
+            target_id=invite.id,
+            details=f"{user.email} registered and accepted invite with role {invite.role}.",
+            ip_address=get_client_ip(request),
+        )
+    else:
+        org_name = (
+            f"{user.full_name} Personal Workspace"
+            if acct_type == "individual" and payload.organization_name == "Primary Security Operations"
+            else (payload.organization_name or f"{user.full_name}'s Org")
+        )
+        slug = re.sub(r"[^a-z0-9]+", "-", org_name.lower()).strip("-") or f"org-{user.id[:8]}"
+        if db.query(Organization).filter(Organization.slug == slug).first():
+            slug = f"{slug}-{user.id[:4]}"
 
-    org = Organization(
-        name=org_name,
-        slug=slug,
-        is_active=True
-    )
-    db.add(org)
-    db.flush()
+        org = Organization(name=org_name, slug=slug, account_type=acct_type, demo_mode_enabled=False, is_active=True)
+        db.add(org)
+        db.flush()
+        db.add(OrganizationMembership(user_id=user.id, organization_id=org.id, role="Organization Owner"))
+        seed_default_detection_rules(db, org.id)
+        primary_org_id = org.id
 
-    # Grant Organization Owner role
-    membership = OrganizationMembership(
-        user_id=user.id,
-        organization_id=org.id,
-        role="Organization Owner"
-    )
-    db.add(membership)
-
-    # Audit log
-    audit = AuditLog(
-        organization_id=org.id,
+    record_audit_log(
+        db,
+        action="USER_REGISTERED",
+        organization_id=primary_org_id,
         user_id=user.id,
         user_email=user.email,
-        action="USER_REGISTERED",
         target_type="user",
         target_id=user.id,
-        details=f"User registered and established organization '{org.name}'"
+        details=f"Registered {acct_type} account.",
+        ip_address=get_client_ip(request),
     )
-    db.add(audit)
+    session, token = create_user_session(db, user, request=request)
     db.commit()
     db.refresh(user)
+    org_list = get_user_org_summaries(db, user.id)
 
-    token = create_access_token({"sub": user.id, "email": user.email})
     return TokenResponse(
         access_token=token,
         token_type="bearer",
         user_id=user.id,
         email=user.email,
         full_name=user.full_name,
+        account_type=user.account_type,
         is_platform_admin=user.is_platform_admin,
         must_change_password=user.must_change_password,
-        organizations=[{"id": org.id, "name": org.name, "slug": org.slug, "role": "Organization Owner"}]
+        mfa_enabled=user.mfa_enabled,
+        session_id=session.id,
+        organizations=org_list,
     )
 
-@router.post(
-    "/login",
-    response_model=TokenResponse,
-    summary="Authenticate User & Obtain JWT Access Token",
-    description="Authenticates with email and password via JSON payload or form data (OAuth2 password grant)."
-)
-async def login(request: Request, db: Session = Depends(get_db)):
+
+@router.post("/login", response_model=TokenResponse)
+async def login(request: Request, response: Response, db: Session = Depends(get_db)):
+    set_no_store_headers(response)
     content_type = request.headers.get("content-type", "")
-    raw_email = None
-    raw_password = None
+    raw_email = raw_password = raw_mfa_code = None
 
     if "application/x-www-form-urlencoded" in content_type or "multipart/form-data" in content_type:
         form = await request.form()
         raw_email = form.get("username") or form.get("email")
         raw_password = form.get("password")
+        raw_mfa_code = form.get("mfa_code")
     else:
         try:
             body = await request.json()
             raw_email = body.get("email") or body.get("username")
             raw_password = body.get("password")
+            raw_mfa_code = body.get("mfa_code")
         except Exception:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Invalid request payload format"
-            )
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid request payload format")
 
     if not raw_email or raw_password is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Both email and password are required"
-        )
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Both email and password are required")
 
-    # Validate email format strictly against RFC email standards
     try:
-        validated_email = email_validator.validate_python(str(raw_email).strip())
-    except ValidationError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid email address format: {e.errors()[0]['msg']}"
-        )
+        validated_email = email_validator.validate_python(str(raw_email).strip()).lower()
+    except ValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid email address format: {exc.errors()[0]['msg']}")
 
-    user = db.query(User).filter(User.email == validated_email.lower()).first()
+    client_ip = get_client_ip(request)
+    enforce_login_rate_limit(db, validated_email, client_ip)
+
+    user = db.query(User).filter(User.email == validated_email).first()
     if not user or not verify_password(raw_password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
+        record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=False, reason="Incorrect email or password", user=user)
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password", headers={"WWW-Authenticate": "Bearer"})
+
     if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account has been suspended or deactivated"
+        record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=False, reason="Deactivated account", user=user)
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account has been suspended or deactivated")
+
+    org_list = get_user_org_summaries(db, user.id)
+    first_org_id = org_list[0]["id"] if org_list else None
+
+    if user.mfa_enabled:
+        if not raw_mfa_code:
+            challenge = create_access_token({"sub": user.id, "purpose": "mfa_login_challenge"}, expires_delta=timedelta(minutes=5))
+            return TokenResponse(
+                access_token="",
+                user_id=user.id,
+                email=user.email,
+                full_name=user.full_name,
+                account_type=user.account_type,
+                is_platform_admin=user.is_platform_admin,
+                must_change_password=user.must_change_password,
+                mfa_enabled=True,
+                mfa_required=True,
+                mfa_challenge_token=challenge,
+                organizations=org_list,
+            )
+        enforce_mfa_rate_limit(db, user, action="login_verify", ip_address=client_ip, organization_id=first_org_id)
+        ok, err_reason, err_status, err_audit = verify_user_mfa_with_status(user, str(raw_mfa_code), allow_backup=True)
+        if not ok:
+            record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=False, reason=err_reason or "Invalid MFA code", user=user, organization_id=first_org_id)
+            fail_mfa_verification(
+                db, user=user, action="login_verify", ip_address=client_ip,
+                reason=err_reason or "Invalid MFA code", status_code=err_status,
+                detail=err_reason or "Invalid MFA verification code",
+                organization_id=first_org_id, audit_action=err_audit,
+            )
+        record_mfa_attempt(
+            db,
+            user=user,
+            action="login_verify",
+            ip_address=client_ip,
+            succeeded=True,
+            reason="MFA login verified",
+            organization_id=first_org_id,
         )
 
-    # Fetch user's organizations
-    memberships = db.query(OrganizationMembership).filter(OrganizationMembership.user_id == user.id).all()
-    org_list = []
-    for m in memberships:
-        org = db.query(Organization).filter(Organization.id == m.organization_id, Organization.is_active == True).first()
-        if org:
-            org_list.append({"id": org.id, "name": org.name, "slug": org.slug, "role": m.role})
-
-    # If platform admin and has no orgs, allow login with platform scope
-    token = create_access_token({"sub": user.id, "email": user.email})
-    
-    # Audit log
-    audit = AuditLog(
-        organization_id=org_list[0]["id"] if org_list else None,
+    record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=True, reason="Authenticated", user=user, organization_id=first_org_id)
+    session, token = create_user_session(db, user, request=request)
+    record_audit_log(
+        db,
+        action="USER_LOGIN",
+        organization_id=first_org_id,
         user_id=user.id,
         user_email=user.email,
-        action="USER_LOGIN",
         target_type="user",
         target_id=user.id,
-        details="Successful login session created"
+        details="Successful login session created",
+        ip_address=client_ip,
     )
-    db.add(audit)
     db.commit()
 
     return TokenResponse(
         access_token=token,
-        token_type="bearer",
         user_id=user.id,
         email=user.email,
         full_name=user.full_name,
+        account_type=user.account_type,
         is_platform_admin=user.is_platform_admin,
         must_change_password=user.must_change_password,
-        organizations=org_list
+        mfa_enabled=user.mfa_enabled,
+        session_id=session.id,
+        organizations=org_list,
     )
 
+
 @router.post("/token", response_model=TokenResponse, include_in_schema=False)
-async def token_endpoint(request: Request, db: Session = Depends(get_db)):
-    """OAuth2 password token alias for Swagger UI and OAuth2 clients."""
-    return await login(request, db)
+async def token_endpoint(request: Request, response: Response, db: Session = Depends(get_db)):
+    return await login(request, response, db)
 
-@router.post(
-    "/change-password",
-    response_model=PasswordChangeResponse,
-    summary="Change User Password",
-    description="Authenticates current password and updates to a new high-entropy password, clearing the must_change_password flag."
-)
-def change_password(
-    payload: PasswordChangeRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
+
+@router.post("/change-password", response_model=PasswordChangeResponse)
+def change_password(payload: PasswordChangeRequest, request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not payload.current_password or not payload.new_password:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Both current password and new password are required"
-        )
-
-    # 1. Verify current password
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Both current password and new password are required")
     if not verify_password(payload.current_password, current_user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password verification failed"
-        )
-
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password verification failed")
     new_pass = payload.new_password.strip()
-    # 2. Enforce minimum length of 12 characters
     if len(new_pass) < 12:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password must be at least 12 characters long"
-        )
-
-    # 3. Reject same password
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password must be at least 12 characters long")
     if verify_password(new_pass, current_user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password cannot be identical to the current password"
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password cannot be identical to the current password")
 
-    # 4. Update password and clear must_change_password flag
     current_user.hashed_password = hash_password(new_pass)
     current_user.must_change_password = False
     current_user.updated_at = datetime.utcnow()
-
-    # 5. Audit log (never log passwords!)
-    audit = AuditLog(
-        organization_id=None,
+    revoke_all_user_sessions(db, current_user.id)
+    _, new_token = create_user_session(db, current_user, request=request)
+    record_audit_log(
+        db,
+        action="USER_PASSWORD_CHANGED",
         user_id=current_user.id,
         user_email=current_user.email,
-        action="USER_PASSWORD_CHANGED",
         target_type="user",
         target_id=current_user.id,
-        details="User password successfully updated and first-login requirement cleared"
+        details="User password updated and previous sessions revoked",
+        ip_address=get_client_ip(request),
     )
-    db.add(audit)
     db.commit()
     db.refresh(current_user)
+    return PasswordChangeResponse(status="success", message="Password changed successfully", must_change_password=False, access_token=new_token)
 
-    # 6. Issue fresh access token
-    new_token = create_access_token({"sub": current_user.id, "email": current_user.email})
-    return PasswordChangeResponse(
-        status="success",
-        message="Password changed successfully",
-        must_change_password=False,
-        access_token=new_token
-    )
 
 @router.get("/me", response_model=UserOut)
-def get_current_user_profile(user: User = Depends(get_current_user)):
+def get_current_user_profile(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user.mfa_pending_secret and (
+        not user.mfa_pending_expires_at or user.mfa_pending_expires_at <= datetime.utcnow()
+    ):
+        clear_pending_mfa(user)
+        user.updated_at = datetime.utcnow()
+        db.commit()
     return user
+
 
 @router.get("/memberships", response_model=List[MembershipOut])
 def get_user_memberships(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -274,11 +332,5 @@ def get_user_memberships(user: User = Depends(get_current_user), db: Session = D
     for m in memberships:
         org = db.query(Organization).filter(Organization.id == m.organization_id).first()
         if org:
-            results.append(MembershipOut(
-                id=m.id,
-                user_id=user.id,
-                organization_id=org.id,
-                organization_name=org.name,
-                role=m.role
-            ))
+            results.append(MembershipOut(id=m.id, user_id=user.id, organization_id=org.id, organization_name=org.name, role=m.role))
     return results

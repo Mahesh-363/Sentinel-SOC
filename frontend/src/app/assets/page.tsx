@@ -2,24 +2,32 @@
 
 import React, { useState, useEffect } from "react";
 import { AppShell } from "../../components/layout/AppShell";
-import { fetchApi } from "../../lib/api";
+import { fetchApi, fetchPaginatedApi } from "../../lib/api";
+import { PaginationControls } from "../../components/ui/PaginationControls";
 import { formatLocalDateTime } from "../../lib/date";
-import { Server, Plus, Search, Shield, RefreshCw, Laptop, Database, Cpu } from "lucide-react";
+import { Server, Plus, Search, RefreshCw, Laptop, Database } from "lucide-react";
+import { SensorPostureDrawer } from "../../components/sensors/SensorPostureDrawer";
 
 export default function AssetsPage() {
   const [assets, setAssets] = useState<any[]>([]);
+  const [assetsTotal, setAssetsTotal] = useState(0);
+  const [assetsOffset, setAssetsOffset] = useState(0);
+  const PAGE_SIZE = 50;
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [selectedAsset, setSelectedAsset] = useState<any | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [newHostname, setNewHostname] = useState("");
   const [newOsFamily, setNewOsFamily] = useState("Linux");
   const [newAssetType, setNewAssetType] = useState("Server");
   const [newPrivateIp, setNewPrivateIp] = useState("");
 
-  const loadAssets = async () => {
+  const loadAssets = async (nextOffset = assetsOffset) => {
     try {
-      const data = await fetchApi("/assets");
-      setAssets(data || []);
+      const res = await fetchPaginatedApi(`/assets?limit=${PAGE_SIZE}&offset=${nextOffset}`);
+      setAssets(res.items || []);
+      setAssetsTotal(res.total);
+      setAssetsOffset(nextOffset);
     } catch (e) {
       console.error(e);
     } finally {
@@ -28,7 +36,8 @@ export default function AssetsPage() {
   };
 
   useEffect(() => {
-    loadAssets();
+    loadAssets(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleCreateAsset = async (e: React.FormEvent) => {
@@ -65,7 +74,7 @@ export default function AssetsPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-              <Server className="w-5 h-5 text-cyan-400" />
+              <Server className="w-5 h-5 text-sky-300" />
               Asset Inventory &amp; Endpoint Management
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -74,14 +83,14 @@ export default function AssetsPage() {
           </div>
           <div className="flex items-center gap-3">
             <button
-              onClick={loadAssets}
-              className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400"
+              onClick={() => loadAssets()}
+              className="p-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-300 hover:text-sky-300"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
               onClick={() => setModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-300 hover:bg-sky-200 text-slate-950 text-xs font-semibold"
             >
               <Plus className="w-4 h-4" />
               <span>Register Asset</span>
@@ -98,17 +107,17 @@ export default function AssetsPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search assets by hostname, OS, or type..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-[#0F172A] border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+              className="w-full pl-9 pr-3 py-2 text-xs rounded-lg soc-glass-panel text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-300/60"
             />
           </div>
           <span className="text-xs text-slate-400 font-mono">{filteredAssets.length} Assets Registered</span>
         </div>
 
         {/* Assets Table */}
-        <div className="rounded-xl bg-[#0F172A] border border-slate-800 overflow-hidden shadow-sm">
+        <div className="rounded-2xl soc-glass-panel overflow-hidden shadow-sm">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="bg-slate-900/80 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider">
+              <tr className="bg-white/[0.04] border-b border-white/[0.08] text-slate-400 font-semibold uppercase tracking-wider">
                 <th className="py-3 px-4">Hostname</th>
                 <th className="py-3 px-4">OS &amp; Version</th>
                 <th className="py-3 px-4">Asset Type</th>
@@ -118,7 +127,7 @@ export default function AssetsPage() {
                 <th className="py-3 px-4">Last Telemetry</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-white/[0.06]">
               {filteredAssets.length > 0 ? (
                 filteredAssets.map((asset) => {
                   let ips: string[] = [];
@@ -129,10 +138,10 @@ export default function AssetsPage() {
                   }
 
                   return (
-                    <tr key={asset.id} className="hover:bg-slate-900/40 transition-colors">
+                    <tr key={asset.id} className="hover:bg-white/[0.03] transition-colors">
                       <td className="py-3 px-4 font-semibold text-slate-200 flex items-center gap-2">
                         {asset.asset_type === "Server" ? (
-                          <Database className="w-4 h-4 text-cyan-400" />
+                          <Database className="w-4 h-4 text-sky-300" />
                         ) : (
                           <Laptop className="w-4 h-4 text-slate-400" />
                         )}
@@ -142,7 +151,7 @@ export default function AssetsPage() {
                         {asset.os_family} {asset.os_version && <span className="text-slate-500">({asset.os_version})</span>}
                       </td>
                       <td className="py-3 px-4 text-slate-300 font-medium">{asset.asset_type}</td>
-                      <td className="py-3 px-4 font-mono text-[11px] text-cyan-300">
+                      <td className="py-3 px-4 font-mono text-[11px] text-sky-300">
                         {ips.join(", ") || asset.public_ip || "DHCP / Unassigned"}
                       </td>
                       <td className="py-3 px-4">
@@ -169,12 +178,19 @@ export default function AssetsPage() {
                                 : "bg-emerald-950/60 text-emerald-400 border border-emerald-800/40"
                             }`}
                           >
-                            {asset.risk_level} ({asset.risk_score || 15}/100)
+                            {asset.risk_level} ({asset.risk_score ?? 0}/100)
                           </span>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-slate-400 font-mono text-[11px]">
-                        {formatLocalDateTime(asset.last_seen)}
+                      <td className="py-3 px-4 text-slate-400 font-mono text-[11px] flex items-center justify-between gap-2">
+                        <span>{formatLocalDateTime(asset.last_seen)}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAsset(asset)}
+                          className="px-2 py-0.5 rounded border border-slate-700 hover:border-cyan-600 text-sky-300 text-[10px]"
+                        >
+                          Posture
+                        </button>
                       </td>
                     </tr>
                   );
@@ -188,12 +204,19 @@ export default function AssetsPage() {
               )}
             </tbody>
           </table>
+          <PaginationControls
+            total={assetsTotal}
+            limit={PAGE_SIZE}
+            offset={assetsOffset}
+            onPageChange={(nextOffset) => loadAssets(nextOffset)}
+            label="assets"
+          />
         </div>
 
         {/* Modal: Register Asset */}
         {modalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-            <div className="w-full max-w-md rounded-xl border border-slate-800 bg-[#0B1120] p-6 shadow-2xl">
+            <div className="w-full max-w-md rounded-2xl soc-glass-panel p-6 shadow-2xl">
               <h2 className="text-base font-semibold text-slate-100 mb-1">Register New Monitored Asset</h2>
               <p className="text-xs text-slate-400 mb-4">Add a known endpoint, server, or router to this tenant</p>
               <form onSubmit={handleCreateAsset} className="space-y-4 text-xs">
@@ -205,7 +228,7 @@ export default function AssetsPage() {
                     value={newHostname}
                     onChange={(e) => setNewHostname(e.target.value)}
                     placeholder="db-primary-node01"
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -214,7 +237,7 @@ export default function AssetsPage() {
                     <select
                       value={newOsFamily}
                       onChange={(e) => setNewOsFamily(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                      className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                     >
                       <option value="Linux">Linux</option>
                       <option value="Windows">Windows</option>
@@ -228,7 +251,7 @@ export default function AssetsPage() {
                     <select
                       value={newAssetType}
                       onChange={(e) => setNewAssetType(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                      className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                     >
                       <option value="Server">Server</option>
                       <option value="Endpoint">Workstation</option>
@@ -244,7 +267,7 @@ export default function AssetsPage() {
                     value={newPrivateIp}
                     onChange={(e) => setNewPrivateIp(e.target.value)}
                     placeholder="192.168.1.100"
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   />
                 </div>
                 <div className="flex justify-end gap-3 pt-2">
@@ -265,6 +288,15 @@ export default function AssetsPage() {
               </form>
             </div>
           </div>
+        )}
+
+        {selectedAsset && (
+          <SensorPostureDrawer
+            assetId={selectedAsset.id}
+            assetHostname={selectedAsset.hostname}
+            onClose={() => setSelectedAsset(null)}
+            onUpdated={loadAssets}
+          />
         )}
       </div>
     </AppShell>

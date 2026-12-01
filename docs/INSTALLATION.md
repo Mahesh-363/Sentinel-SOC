@@ -227,12 +227,15 @@ python -m backend.app.db.seed
 Run the FastAPI backend with multiple Uvicorn workers behind a process supervisor (`systemd` or `supervisord`):
 
 ```bash
+# TRUSTED_PROXIES: Set to your reverse proxy IP, hostname, or RFC1918 CIDR.
+# Example for cloud container platforms (Render, Fly, Railway): 10.0.0.0/8,172.16.0.0/12
+# Never use * — the application also rejects wildcard at startup.
 python -m uvicorn backend.app.main:app \
   --host 0.0.0.0 \
   --port 8000 \
   --workers 4 \
   --proxy-headers \
-  --forwarded-allow-ips="*"
+  --forwarded-allow-ips="${TRUSTED_PROXIES:-127.0.0.1,::1}"
 ```
 
 ---

@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 
 export default function IpIntelPage() {
-  const [queryIp, setQueryIp] = useState("185.220.101.5");
+  const [queryIp, setQueryIp] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,8 +45,26 @@ export default function IpIntelPage() {
   // Grounding active tab
   const [activeGroundingTab, setActiveGroundingTab] = useState<"directly_observed" | "imported" | "enriched" | "inferred" | "unavailable">("directly_observed");
 
+  // M06 IOC Feed & Multi-Type Lookup state
+  const [iocList, setIocList] = useState<any[]>([]);
+  const [iocLookupVal, setIocLookupVal] = useState("");
+  const [iocLookupRes, setIocLookupRes] = useState<any>(null);
+  const [iocNewVal, setIocNewVal] = useState("");
+  const [iocNewType, setIocNewType] = useState("Domain");
+  const [iocNewConf, setIocNewConf] = useState(85);
+  const [iocNewRef, setIocNewRef] = useState("");
+  const [iocError, setIocError] = useState<string | null>(null);
+
+  const fetchIocs = async () => {
+    try {
+      const rows = await fetchApi("/ip-intelligence/indicators?limit=25");
+      setIocList(rows || []);
+    } catch {}
+  };
+
   useEffect(() => {
     fetchProviders();
+    fetchIocs();
   }, []);
 
   const fetchProviders = async () => {
@@ -126,7 +144,7 @@ export default function IpIntelPage() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-              <Globe className="w-5 h-5 text-cyan-400" />
+              <Globe className="w-5 h-5 text-sky-300" />
               Advanced IP Investigation &amp; Threat Feeds
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -139,7 +157,7 @@ export default function IpIntelPage() {
             {providers.map((p, idx) => (
               <div
                 key={idx}
-                className="px-2.5 py-1 rounded-md bg-[#0F172A] border border-slate-800 text-[11px] flex items-center gap-1.5"
+                className="px-2.5 py-1 rounded-md soc-glass-panel text-[11px] flex items-center gap-1.5"
                 title={`${p.provider_name}: ${p.status} (Attribution: ${p.attribution})`}
               >
                 <div
@@ -168,13 +186,13 @@ export default function IpIntelPage() {
               value={queryIp}
               onChange={(e) => setQueryIp(e.target.value)}
               placeholder="Enter IPv4 or IPv6 address (e.g. 185.220.101.5, 8.8.8.8, 2001:4860::8888)..."
-              className="w-full pl-9 pr-3 py-2.5 text-xs rounded-lg bg-[#0F172A] border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono"
+              className="w-full pl-9 pr-3 py-2.5 text-xs rounded-lg soc-glass-panel text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-300/60 font-mono"
             />
           </div>
           <button
             type="submit"
             disabled={loading}
-            className="px-5 py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs flex items-center gap-2 transition-colors disabled:opacity-50"
+            className="px-5 py-2.5 rounded-lg bg-sky-300 hover:bg-sky-200 text-slate-950 font-semibold text-xs flex items-center gap-2 transition-colors disabled:opacity-50"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
             <span>Investigate IP</span>
@@ -192,17 +210,17 @@ export default function IpIntelPage() {
         {result && (
           <div className="space-y-6">
             {/* Primary Identification Header */}
-            <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-5">
+            <div className="p-5 rounded-2xl soc-glass-panel flex flex-col md:flex-row md:items-center justify-between gap-5">
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="text-2xl font-bold font-mono text-cyan-300">{result.ip_address}</span>
-                  <span className="text-xs px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300 font-mono font-medium">
+                  <span className="text-2xl font-bold font-mono text-sky-300">{result.ip_address}</span>
+                  <span className="text-xs px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.09] text-slate-300 font-mono font-medium">
                     {result.ip_version || `IPv${result.version}`}
                   </span>
                   <span
                     className={`text-xs px-2.5 py-0.5 rounded font-semibold ${
                       result.classification === "Public"
-                        ? "bg-cyan-950 text-cyan-400 border border-cyan-800/50"
+                        ? "bg-cyan-950 text-sky-300 border border-cyan-800/50"
                         : "bg-slate-800 text-slate-300 border border-slate-700"
                     }`}
                   >
@@ -248,9 +266,9 @@ export default function IpIntelPage() {
 
                 <a
                   href={`/ai-analyst?type=ip&target=${result.ip_address}`}
-                  className="px-4 py-2.5 rounded-lg bg-cyan-950 border border-cyan-800/60 hover:bg-cyan-900/60 text-cyan-300 font-semibold text-xs flex items-center gap-2 transition-colors"
+                  className="px-4 py-2.5 rounded-lg bg-sky-400/10 border border-sky-300/25/60 hover:bg-cyan-900/60 text-sky-300 font-semibold text-xs flex items-center gap-2 transition-colors"
                 >
-                  <Bot className="w-4 h-4 text-cyan-400" />
+                  <Bot className="w-4 h-4 text-sky-300" />
                   <span>Analyze with Advisory AI</span>
                 </a>
               </div>
@@ -260,7 +278,7 @@ export default function IpIntelPage() {
             <div>
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-                  <Shield className="w-4 h-4 text-cyan-400" />
+                  <Shield className="w-4 h-4 text-sky-300" />
                   Threat Intelligence Adapters (TTL Cached)
                 </h2>
                 <span className="text-[11px] text-slate-400">Normalized standard indicators</span>
@@ -272,7 +290,7 @@ export default function IpIntelPage() {
                   return (
                     <div
                       key={providerName}
-                      className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 text-xs flex flex-col justify-between space-y-3"
+                      className="p-4 rounded-2xl soc-glass-panel text-xs flex flex-col justify-between space-y-3"
                     >
                       <div>
                         <div className="flex items-center justify-between">
@@ -335,7 +353,7 @@ export default function IpIntelPage() {
                             href={pData.reference}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5"
+                            className="text-sky-300 hover:text-sky-300 flex items-center gap-0.5"
                           >
                             <span>Ref</span>
                             <ExternalLink className="w-3 h-3" />
@@ -349,10 +367,10 @@ export default function IpIntelPage() {
             </div>
 
             {/* Strict Grounding Breakdown Tabs (Truth in Telemetry) */}
-            <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-3 gap-3">
+            <div className="p-5 rounded-2xl soc-glass-panel space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-white/[0.08] pb-3 gap-3">
                 <div className="flex items-center gap-2">
-                  <Database className="w-4 h-4 text-cyan-400" />
+                  <Database className="w-4 h-4 text-sky-300" />
                   <div>
                     <h2 className="text-sm font-semibold text-slate-200">Evidence Grounding Breakdown</h2>
                     <p className="text-[11px] text-slate-400">Strict separation of observed facts, imported intelligence, and inferred context.</p>
@@ -372,7 +390,7 @@ export default function IpIntelPage() {
                       onClick={() => setActiveGroundingTab(tab.id as any)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                         activeGroundingTab === tab.id
-                          ? "bg-cyan-500/10 text-cyan-300 border border-cyan-800/60"
+                          ? "bg-cyan-500/10 text-sky-300 border border-cyan-800/60"
                           : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
                       }`}
                     >
@@ -386,19 +404,19 @@ export default function IpIntelPage() {
               {activeGroundingTab === "directly_observed" && (
                 <div className="space-y-3 text-xs">
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+                    <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                       <span className="text-slate-400">Observed in Organization:</span>
                       <div className="font-semibold text-slate-200 mt-0.5">
                         {result.grounding_breakdown?.["Directly Observed"]?.is_observed_in_tenant ? "YES (Active Telemetry)" : "NO (External Probing Only)"}
                       </div>
                     </div>
-                    <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+                    <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                       <span className="text-slate-400">Total Local Socket Observations:</span>
                       <div className="font-semibold text-slate-200 mt-0.5 font-mono">
                         {result.connection_history?.total_count || 0}
                       </div>
                     </div>
-                    <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+                    <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                       <span className="text-slate-400">Related Security Events:</span>
                       <div className="font-semibold text-slate-200 mt-0.5 font-mono">
                         {result.related_events?.total_count || 0}
@@ -407,11 +425,11 @@ export default function IpIntelPage() {
                   </div>
 
                   {result.associations?.assets?.length > 0 && (
-                    <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+                    <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                       <span className="text-slate-400 font-medium">Enrolled Internal Hosts Assigned This IP:</span>
                       <div className="flex flex-wrap gap-2 mt-1.5">
                         {result.associations.assets.map((a: any, i: number) => (
-                          <span key={i} className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 font-mono text-[11px] border border-cyan-800">
+                          <span key={i} className="px-2 py-0.5 rounded bg-cyan-950 text-sky-300 font-mono text-[11px] border border-cyan-800">
                             {a.hostname} ({a.type})
                           </span>
                         ))}
@@ -423,13 +441,13 @@ export default function IpIntelPage() {
 
               {activeGroundingTab === "imported" && (
                 <div className="space-y-3 text-xs">
-                  <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+                  <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                     <span className="text-slate-400 font-medium">Aggregated Provider Feeds:</span>
                     <p className="text-slate-300 text-[11px] mt-1">
                       Data imported from external threat databases under standard attribution. IP reputational scores reflect historical reports and are not definitive proof of current threat status.
                     </p>
                   </div>
-                  <pre className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 font-mono overflow-x-auto">
+                  <pre className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.08] text-[11px] text-slate-300 font-mono overflow-x-auto">
                     {JSON.stringify(result.threat_providers, null, 2)}
                   </pre>
                 </div>
@@ -437,7 +455,7 @@ export default function IpIntelPage() {
 
               {activeGroundingTab === "enriched" && (
                 <div className="space-y-3 text-xs">
-                  <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5">
+                  <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09] space-y-1.5">
                     <div><span className="text-slate-400">Autonomous System:</span> <span className="font-mono text-slate-200">{result.geolocation?.asn || "N/A"} - {result.geolocation?.as_org || "Unknown"}</span></div>
                     <div><span className="text-slate-400">Country:</span> <span className="text-slate-200">{result.geolocation?.country || "Unknown"} ({result.geolocation?.country_code || "N/A"})</span></div>
                     <div><span className="text-slate-400">City / Region:</span> <span className="text-slate-200">{result.geolocation?.city || "Unknown City"}</span></div>
@@ -450,7 +468,7 @@ export default function IpIntelPage() {
 
               {activeGroundingTab === "inferred" && (
                 <div className="space-y-3 text-xs">
-                  <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+                  <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                     <span className="text-slate-400 font-medium">Heuristic &amp; Inferred Context:</span>
                     <ul className="list-disc list-inside mt-2 space-y-1 text-slate-300 text-[11px]">
                       <li>Address scope classification based on IANA/RFC registries.</li>
@@ -463,7 +481,7 @@ export default function IpIntelPage() {
 
               {activeGroundingTab === "unavailable" && (
                 <div className="space-y-3 text-xs">
-                  <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+                  <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                     <span className="text-slate-400 font-medium">Explicitly Unavailable Telemetry:</span>
                     <ul className="list-disc list-inside mt-2 space-y-1 text-slate-400 text-[11px]">
                       <li>Real-time raw packet payload inspection (Sentinel respects privacy &amp; metadata boundaries).</li>
@@ -476,10 +494,10 @@ export default function IpIntelPage() {
             </div>
 
             {/* Investigation Notes & Verdict Editor (Dossier) */}
-            <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 text-xs">
+            <div className="p-5 rounded-2xl soc-glass-panel text-xs">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-cyan-400" />
+                  <FileText className="w-4 h-4 text-sky-300" />
                   <h2 className="text-sm font-semibold text-slate-200">Analyst Investigation Dossier &amp; Verdict</h2>
                 </div>
                 {noteSavedMsg && (
@@ -499,7 +517,7 @@ export default function IpIntelPage() {
                     <select
                       value={verdict}
                       onChange={(e) => setVerdict(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                     >
                       <option value="Benign">Benign (Authorized / Known Good)</option>
                       <option value="Suspicious">Suspicious (Requires Monitoring / Caution)</option>
@@ -524,7 +542,7 @@ export default function IpIntelPage() {
                           }
                         }}
                         placeholder="e.g. reconnaissance, c2-beacon, staging..."
-                        className="flex-1 px-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                        className="flex-1 px-3 py-2 text-xs rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-300/60"
                       />
                       <button
                         type="button"
@@ -542,14 +560,14 @@ export default function IpIntelPage() {
                     {tags.map((t, idx) => (
                       <span
                         key={idx}
-                        className="px-2.5 py-0.5 rounded-md bg-cyan-950 text-cyan-300 border border-cyan-800 text-[11px] flex items-center gap-1.5"
+                        className="px-2.5 py-0.5 rounded-md bg-cyan-950 text-sky-300 border border-cyan-800 text-[11px] flex items-center gap-1.5"
                       >
-                        <Tag className="w-3 h-3 text-cyan-400" />
+                        <Tag className="w-3 h-3 text-sky-300" />
                         <span>{t}</span>
                         <button
                           type="button"
                           onClick={() => handleRemoveTag(t)}
-                          className="text-cyan-400 hover:text-cyan-200 ml-1 font-bold"
+                          className="text-sky-300 hover:text-sky-200 ml-1 font-bold"
                         >
                           &times;
                         </button>
@@ -567,7 +585,7 @@ export default function IpIntelPage() {
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Document contextual findings, observed behavioral anomalies, or firewall policy actions..."
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-300/60"
                   />
                 </div>
 
@@ -575,7 +593,7 @@ export default function IpIntelPage() {
                   <button
                     type="submit"
                     disabled={savingNote}
-                    className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs flex items-center gap-2 disabled:opacity-50"
+                    className="px-4 py-2 rounded-lg bg-sky-300 hover:bg-sky-200 text-slate-950 font-semibold text-xs flex items-center gap-2 disabled:opacity-50"
                   >
                     {savingNote ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
                     <span>Save Investigation Notes</span>
@@ -585,10 +603,10 @@ export default function IpIntelPage() {
             </div>
 
             {/* Chronological Investigation Timeline */}
-            <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 text-xs">
+            <div className="p-5 rounded-2xl soc-glass-panel text-xs">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-cyan-400" />
+                  <Clock className="w-4 h-4 text-sky-300" />
                   <h2 className="text-sm font-semibold text-slate-200">Chronological Investigation Timeline</h2>
                 </div>
                 <span className="text-slate-400 font-mono text-[11px]">
@@ -601,7 +619,7 @@ export default function IpIntelPage() {
                   {result.investigation_timeline.map((item: any, idx: number) => (
                     <div key={idx} className="relative group">
                       <div className="absolute -left-[31px] top-1 w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-[#0F172A]" />
-                      <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition-colors">
+                      <div className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.08] hover:border-slate-700 transition-colors">
                         <div className="flex items-center justify-between text-[11px] mb-1">
                           <span className="font-semibold text-slate-200">{item.event}</span>
                           <span className="text-slate-400 font-mono">{formatLocalDateTime(item.timestamp)}</span>
@@ -619,10 +637,10 @@ export default function IpIntelPage() {
             </div>
 
             {/* Local Organization Observations Table */}
-            <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 text-xs">
+            <div className="p-5 rounded-2xl soc-glass-panel text-xs">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-cyan-400" />
+                  <Activity className="w-4 h-4 text-sky-300" />
                   <h2 className="text-sm font-semibold text-slate-200">
                     Local Telemetry Observations in Your Organization
                   </h2>
@@ -636,7 +654,7 @@ export default function IpIntelPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-slate-800 text-slate-400">
+                      <tr className="border-b border-white/[0.08] text-slate-400">
                         <th className="pb-2">Direction</th>
                         <th className="pb-2">Port</th>
                         <th className="pb-2">Protocol</th>
@@ -644,11 +662,11 @@ export default function IpIntelPage() {
                         <th className="pb-2 text-right">Timestamp</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/60">
+                    <tbody className="divide-y divide-white/[0.06]">
                       {result.connection_history.recent.map((obs: any, i: number) => (
-                        <tr key={i} className="hover:bg-slate-900/40">
+                        <tr key={i} className="hover:bg-white/[0.03]">
                           <td className="py-2.5 font-medium text-slate-300">{obs.direction}</td>
-                          <td className="py-2.5 font-mono text-cyan-300">{obs.port || "N/A"}</td>
+                          <td className="py-2.5 font-mono text-sky-300">{obs.port || "N/A"}</td>
                           <td className="py-2.5 text-slate-400">{obs.protocol}</td>
                           <td className="py-2.5 text-slate-400">{obs.source}</td>
                           <td className="py-2.5 text-slate-400 text-right font-mono">
@@ -667,6 +685,177 @@ export default function IpIntelPage() {
             </div>
           </div>
         )}
+
+        {/* M06 Threat Intelligence IOC Feed & Multi-Type Lookup */}
+        <div className="p-5 rounded-2xl soc-glass-panel space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+                <Database className="w-4 h-4 text-sky-300" />
+                M06 Threat Intelligence IOCs (IP, Domain, URL, Hash)
+              </h2>
+              <p className="text-slate-400 mt-0.5">
+                Normalized indicators with confidence explanations and CONFIRMED_THREAT vs UNCERTAIN distinction.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setIocError(null);
+                try {
+                  const res = await fetchApi("/ip-intelligence/lookup", {
+                    method: "POST",
+                    body: JSON.stringify({ indicator_value: iocLookupVal }),
+                  });
+                  setIocLookupRes(res);
+                } catch (err: any) {
+                  setIocError(err?.message || "Lookup failed");
+                }
+              }}
+              className="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.08] space-y-2"
+            >
+              <div className="font-semibold text-slate-200">Multi-IOC Lookup</div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  required
+                  value={iocLookupVal}
+                  onChange={(e) => setIocLookupVal(e.target.value)}
+                  placeholder="IP, domain, URL, or MD5/SHA-1/SHA-256..."
+                  className="flex-1 px-3 py-1.5 rounded bg-white/[0.03] border border-white/[0.08] text-slate-200 font-mono"
+                />
+                <button type="submit" className="px-3 py-1.5 rounded bg-cyan-500 text-slate-950 font-semibold hover:bg-cyan-400">
+                  Lookup IOC
+                </button>
+              </div>
+              {iocLookupRes && (
+                <div className="p-2.5 rounded bg-white/[0.03] border border-white/[0.08] space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-sky-300">{iocLookupRes.indicator_value}</span>
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 text-[10px]">
+                      {iocLookupRes.reputation_tier}
+                    </span>
+                    <span className="text-slate-400">Confidence: {iocLookupRes.confidence}/100</span>
+                  </div>
+                  <p className="text-slate-400">{iocLookupRes.score_explanation}</p>
+                </div>
+              )}
+            </form>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setIocError(null);
+                try {
+                  await fetchApi("/ip-intelligence/indicators", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      indicator_value: iocNewVal,
+                      indicator_type: iocNewType,
+                      threat_type: "AnalystIndicator",
+                      source: "SOC Analyst Feed",
+                      confidence: Number(iocNewConf),
+                      reference: iocNewRef || undefined,
+                    }),
+                  });
+                  setIocNewVal("");
+                  setIocNewRef("");
+                  fetchIocs();
+                } catch (err: any) {
+                  setIocError(err?.message || "Failed to add IOC");
+                }
+              }}
+              className="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.08] space-y-2"
+            >
+              <div className="font-semibold text-slate-200">Add / Upsert Indicator</div>
+              <div className="flex gap-2">
+                <select
+                  aria-label="IOC Type"
+                  value={iocNewType}
+                  onChange={(e) => setIocNewType(e.target.value)}
+                  className="px-2 py-1.5 rounded bg-white/[0.03] border border-white/[0.08] text-slate-200"
+                >
+                  <option value="Domain">Domain</option>
+                  <option value="URL">URL</option>
+                  <option value="Hash">Hash</option>
+                  <option value="IPv4">IPv4</option>
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={iocNewVal}
+                  onChange={(e) => setIocNewVal(e.target.value)}
+                  placeholder="IOC value..."
+                  className="flex-1 px-3 py-1.5 rounded bg-white/[0.03] border border-white/[0.08] text-slate-200 font-mono"
+                />
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={iocNewConf}
+                  onChange={(e) => setIocNewConf(Number(e.target.value))}
+                  className="w-24 px-2 py-1.5 rounded bg-white/[0.03] border border-white/[0.08] text-slate-200"
+                />
+                <input
+                  type="text"
+                  value={iocNewRef}
+                  onChange={(e) => setIocNewRef(e.target.value)}
+                  placeholder="Reference URL / evidence (optional)"
+                  className="flex-1 px-3 py-1.5 rounded bg-white/[0.03] border border-white/[0.08] text-slate-200"
+                />
+                <button type="submit" className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-semibold">
+                  Save IOC
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {iocError && <div className="p-2 rounded bg-red-950/60 border border-red-800 text-red-300">{iocError}</div>}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="text-[11px] text-slate-400 uppercase border-b border-white/[0.08]">
+                <tr>
+                  <th className="py-2 pr-3">Type</th>
+                  <th className="py-2 pr-3">Indicator</th>
+                  <th className="py-2 pr-3">Tier</th>
+                  <th className="py-2 pr-3">Confidence</th>
+                  <th className="py-2 pr-3">Source</th>
+                  <th className="py-2">Hits</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {iocList.length > 0 ? (
+                  iocList.map((ind) => (
+                    <tr key={ind.id} className="hover:bg-white/[0.03]">
+                      <td className="py-2 pr-3 font-mono text-slate-400">{ind.indicator_type}</td>
+                      <td className="py-2 pr-3 font-mono text-sky-300">{ind.indicator_value}</td>
+                      <td className="py-2 pr-3">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${ind.reputation_tier === "CONFIRMED_THREAT" ? "bg-red-950 text-red-300 border border-red-800" : "bg-slate-800 text-slate-300"}`}>
+                          {ind.reputation_tier}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3 text-slate-300">{ind.confidence}/100</td>
+                      <td className="py-2 pr-3 text-slate-400">{ind.source}</td>
+                      <td className="py-2 text-slate-300">{ind.hit_count ?? 1}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="py-4 text-center text-slate-500">
+                      No active threat indicators ingested yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </AppShell>
   );

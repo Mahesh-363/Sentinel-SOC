@@ -13,17 +13,43 @@ http_bearer = HTTPBearer(auto_error=False)
 
 ROLE_HIERARCHY = {
     "Platform Administrator": 100,
+    "Owner": 80,
     "Organization Owner": 80,
+    "Admin": 60,
     "Organization Administrator": 60,
+    "Analyst": 40,
     "Security Analyst": 40,
-    "Viewer": 20
+    "Viewer": 20,
 }
 
+ROLE_ALIAS_MAP = {
+    "platform administrator": "Platform Administrator",
+    "owner": "Owner",
+    "organization owner": "Owner",
+    "admin": "Admin",
+    "organization administrator": "Admin",
+    "analyst": "Analyst",
+    "security analyst": "Analyst",
+    "viewer": "Viewer",
+}
+
+
+def normalize_role(role: Optional[str]) -> str:
+    """Map legacy and canonical RBAC role names to canonical Phase 1 roles."""
+    if not role:
+        return "Viewer"
+    return ROLE_ALIAS_MAP.get(role.strip().lower(), role.strip())
+
+
 def get_current_user(
+    request: Request,
     db: Session = Depends(get_db),
     bearer_creds: Optional[HTTPAuthorizationCredentials] = Depends(http_bearer),
-    token_oauth2: Optional[str] = Depends(oauth2_scheme)
+    token_oauth2: Optional[str] = Depends(oauth2_scheme),
 ) -> User:
+    from datetime import datetime
+    from backend.app.models.auth import UserSession
+
     token = (bearer_creds.credentials if bearer_creds else None) or token_oauth2
     if not token:
         raise HTTPException(
@@ -43,8 +69,36 @@ def get_current_user(
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account not found or deactivated"
+            detail="User account not found or deactivated",
         )
+
+    session_id = payload.get("sid")
+    now = datetime.utcnow()
+    if session_id:
+        session = db.query(UserSession).filter(
+            UserSession.id == session_id,
+            UserSession.user_id == user.id,
+        ).first()
+        if not session or session.is_revoked or session.expires_at <= now:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been revoked or expired",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    else:
+        token_hash = hash_token(token)
+        existing_session = db.query(UserSession).filter(
+            UserSession.token_hash == token_hash,
+            UserSession.user_id == user.id,
+        ).first()
+        if existing_session and (existing_session.is_revoked or existing_session.expires_at <= now):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been revoked or expired",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    request.state.session_id = session_id
     return user
 
 def get_current_org(
@@ -98,6 +152,8 @@ def get_current_org(
     return org
 
 def require_role(allowed_roles: List[str]):
+    normalized_allowed = {normalize_role(r) for r in allowed_roles}
+
     def role_checker(
         user: User = Depends(get_current_user),
         org: Organization = Depends(get_current_org),
@@ -105,13 +161,14 @@ def require_role(allowed_roles: List[str]):
     ) -> User:
         if user.is_platform_admin:
             return user
-            
+
         membership = db.query(OrganizationMembership).filter(
             OrganizationMembership.user_id == user.id,
             OrganizationMembership.organization_id == org.id
         ).first()
-        
-        if not membership or membership.role not in allowed_roles:
+
+        user_role_norm = normalize_role(membership.role) if membership else None
+        if not membership or user_role_norm not in normalized_allowed:
             from backend.app.models.auth import AuditLog
             audit = AuditLog(
                 organization_id=org.id,

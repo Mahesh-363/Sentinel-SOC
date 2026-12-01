@@ -7,6 +7,7 @@ from backend.app.core.datetime_utils import serialize_utc_datetime
 from backend.app.models.assets import Asset
 from backend.app.models.detections import DetectionResult
 from backend.app.models.events import SecurityEvent
+from backend.app.models.findings import Finding
 from backend.app.models.incidents import Incident
 
 def calculate_asset_risk_score(db: Session, asset: Asset) -> Tuple[int, str, Dict[str, Any]]:
@@ -87,6 +88,18 @@ def calculate_asset_risk_score(db: Session, asset: Asset) -> Tuple[int, str, Dic
     elif asset.health_status == "offline":
         score += 15
         factors.append("Asset agent sensor currently Offline (+15)")
+
+    # 5. Open Host Security Posture Findings (M02)
+    open_findings = db.query(Finding).filter(
+        Finding.organization_id == asset.organization_id,
+        Finding.asset_id == asset.id,
+        Finding.status == "open",
+    ).all()
+    if open_findings:
+        f_pts = min(35, sum(20 if f.severity == "Critical" else 12 if f.severity == "High" else 5 if f.severity == "Medium" else 0 for f in open_findings))
+        if f_pts > 0:
+            score += f_pts
+            factors.append(f"{len(open_findings)} open host posture finding(s) (+{f_pts})")
 
     # Normalize final score between 0 and 100
     final_score = min(100, max(0, score))

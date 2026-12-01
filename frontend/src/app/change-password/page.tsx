@@ -53,7 +53,7 @@ export default function ChangePasswordPage() {
 
   if (authLoading || !user) {
     return (
-      <div className="min-h-screen bg-[#070B14] flex items-center justify-center text-cyan-400">
+      <div className="min-h-screen bg-[#070B14] flex items-center justify-center text-sky-300">
         <Loader2 className="w-8 h-8 animate-spin" />
       </div>
     );
@@ -101,7 +101,7 @@ export default function ChangePasswordPage() {
                 required
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-300/60 focus:ring-1 focus:ring-cyan-500"
                 placeholder="Current password"
               />
             </div>
@@ -119,7 +119,7 @@ export default function ChangePasswordPage() {
                 minLength={12}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-300/60 focus:ring-1 focus:ring-cyan-500"
                 placeholder="New high-entropy password"
               />
             </div>
@@ -137,19 +137,19 @@ export default function ChangePasswordPage() {
                 minLength={12}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-300/60 focus:ring-1 focus:ring-cyan-500"
                 placeholder="Re-enter new password"
               />
             </div>
           </div>
 
-          <div className="rounded-lg bg-slate-900/60 border border-slate-800/80 p-3 space-y-1.5 text-[11px] text-slate-400">
+          <div className="rounded-lg soc-glass-panel/80 p-3 space-y-1.5 text-[11px] text-slate-400">
             <div className="flex items-center gap-1.5">
-              <CheckCircle2 className={`w-3.5 h-3.5 ${newPassword.length >= 12 ? "text-cyan-400" : "text-slate-600"}`} />
+              <CheckCircle2 className={`w-3.5 h-3.5 ${newPassword.length >= 12 ? "text-sky-300" : "text-slate-600"}`} />
               <span>At least 12 characters long</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <CheckCircle2 className={`w-3.5 h-3.5 ${newPassword && newPassword === confirmPassword ? "text-cyan-400" : "text-slate-600"}`} />
+              <CheckCircle2 className={`w-3.5 h-3.5 ${newPassword && newPassword === confirmPassword ? "text-sky-300" : "text-slate-600"}`} />
               <span>Passwords match</span>
             </div>
           </div>
@@ -158,7 +158,7 @@ export default function ChangePasswordPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 px-4 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              className="w-full py-2.5 px-4 rounded-lg bg-sky-300 hover:bg-sky-200 text-slate-950 font-semibold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
             >
               {loading ? (
                 <>

@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Column, String, Boolean, DateTime, ForeignKey, Text, Index
+from sqlalchemy import Column, String, Boolean, DateTime, ForeignKey, Text, Integer, Index
 from sqlalchemy.orm import relationship
 from backend.app.database import Base
 
@@ -23,6 +23,7 @@ class Incident(Base):
     related_ip_addresses_json = Column(Text, nullable=True)  # JSON list
     resolution_notes = Column(Text, nullable=True)
     is_simulated = Column(Boolean, default=False, nullable=False, index=True)
+    is_demo = Column(Boolean, default=False, nullable=False, index=True)
     
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
@@ -76,3 +77,22 @@ class IncidentTimelineEntry(Base):
     timestamp = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     
     incident = relationship("Incident", back_populates="timeline_entries")
+
+
+class IncidentEvidence(Base):
+    """Cryptographically verifiable evidence metadata linked to an incident."""
+    __tablename__ = "incident_evidence"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    is_demo = Column(Boolean, default=False, nullable=False, index=True)
+    incident_id = Column(String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(255), nullable=False)
+    evidence_source = Column(String(128), nullable=False)
+    storage_path = Column(String(512), nullable=False)
+    sha256_hash = Column(String(64), nullable=False, index=True)
+    file_size = Column(Integer, nullable=False, default=0)
+    preservation_status = Column(String(32), nullable=False, default="PRESERVED")  # PRESERVED, LEGAL_HOLD
+    collector_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    collector_email = Column(String(255), nullable=True)
+    collected_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

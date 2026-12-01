@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { AppShell } from "../../components/layout/AppShell";
-import { fetchApi } from "../../lib/api";
+import { fetchApi, fetchPaginatedApi } from "../../lib/api";
+import { PaginationControls } from "../../components/ui/PaginationControls";
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../lib/date";
 import {
   AlertOctagon,
@@ -27,11 +28,19 @@ import {
 
 export default function IncidentsPage() {
   const [incidents, setIncidents] = useState<any[]>([]);
+  const [incidentsTotal, setIncidentsTotal] = useState(0);
+  const [incidentsOffset, setIncidentsOffset] = useState(0);
+  const PAGE_SIZE = 50;
   const [loading, setLoading] = useState(true);
   const [selectedIncident, setSelectedIncident] = useState<any | null>(null);
   const [timeline, setTimeline] = useState<any[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
-  const [activeDetailTab, setActiveDetailTab] = useState<"overview" | "timeline" | "comments">("overview");
+  const [activeDetailTab, setActiveDetailTab] = useState<"overview" | "timeline" | "comments" | "evidence">("overview");
+  const [evidenceList, setEvidenceList] = useState<any[]>([]);
+  const [evidenceTitle, setEvidenceTitle] = useState("");
+  const [evidenceContent, setEvidenceContent] = useState("");
+  const [evidenceVerifyResult, setEvidenceVerifyResult] = useState<Record<string, any>>({});
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
@@ -47,21 +56,21 @@ export default function IncidentsPage() {
   const [playbookReason, setPlaybookReason] = useState("");
   const [playbookLoading, setPlaybookLoading] = useState(false);
 
-  const loadPlaybooksAndExecutions = async () => {
+  const loadPlaybooksAndExecutions = useCallback(async () => {
     try {
       const [pbs, execs] = await Promise.all([
         fetchApi("/response/playbooks"),
         fetchApi("/response/executions")
       ]);
       setPlaybooks(pbs || []);
-      if (pbs && pbs.length > 0 && !selectedPlaybookId) {
-        setSelectedPlaybookId(pbs[0].id);
+      if (pbs && pbs.length > 0) {
+        setSelectedPlaybookId((prev) => prev || pbs[0].id);
       }
       setExecutions(execs || []);
     } catch (e) {
       console.error(e);
     }
-  };
+  }, []);
 
   const handleTriggerPlaybook = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,12 +125,15 @@ export default function IncidentsPage() {
     if (playbookModalOpen) {
       loadPlaybooksAndExecutions();
     }
-  }, [playbookModalOpen]);
+  }, [playbookModalOpen, loadPlaybooksAndExecutions]);
 
-  const loadIncidents = async () => {
+  const loadIncidents = async (nextOffset = incidentsOffset) => {
     try {
-      const data = await fetchApi("/incidents");
-      setIncidents(data || []);
+      const res = await fetchPaginatedApi(`/incidents?limit=${PAGE_SIZE}&offset=${nextOffset}`);
+      const data = res.items || [];
+      setIncidents(data);
+      setIncidentsTotal(res.total);
+      setIncidentsOffset(nextOffset);
       if (data && data.length > 0) {
         if (!selectedIncident) {
           setSelectedIncident(data[0]);
@@ -257,14 +269,14 @@ export default function IncidentsPage() {
           </div>
           <div className="flex items-center gap-3">
             <button
-              onClick={loadIncidents}
-              className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400"
+              onClick={() => loadIncidents()}
+              className="p-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-300 hover:text-sky-300"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
               onClick={() => setCreateModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-300 hover:bg-sky-200 text-slate-950 text-xs font-semibold"
             >
               <Plus className="w-4 h-4" />
               <span>Create Incident</span>
@@ -310,7 +322,7 @@ export default function IncidentsPage() {
                     <h3 className="font-semibold text-slate-200 line-clamp-1">{inc.title}</h3>
                     <p className="text-slate-400 text-[11px] line-clamp-2 mt-1 leading-relaxed">{inc.description}</p>
                     <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500">
-                      <span className="px-2 py-0.5 rounded bg-slate-950 text-cyan-400 font-mono font-medium">
+                      <span className="px-2 py-0.5 rounded bg-slate-950 text-sky-300 font-mono font-medium">
                         {inc.status}
                       </span>
                       <span>{formatLocalDate(inc.created_at)}</span>
@@ -321,16 +333,23 @@ export default function IncidentsPage() {
                 <div className="py-12 text-center text-slate-500 text-xs">No active incidents found.</div>
               )}
             </div>
+            <PaginationControls
+              total={incidentsTotal}
+              limit={PAGE_SIZE}
+              offset={incidentsOffset}
+              onPageChange={(nextOffset) => loadIncidents(nextOffset)}
+              label="incidents"
+            />
           </div>
 
           {/* Incident Detail Column */}
           <div className="lg:col-span-2">
             {selectedIncident ? (
-              <div className="p-6 rounded-xl bg-[#0F172A] border border-slate-800 shadow-sm space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+              <div className="p-6 rounded-2xl soc-glass-panel shadow-sm space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/[0.08]">
                   <div>
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="font-mono text-xs text-cyan-400 font-semibold">INC-{selectedIncident.id}</span>
+                      <span className="font-mono text-xs text-sky-300 font-semibold">INC-{selectedIncident.id}</span>
                       <span className="text-xs text-slate-500">&bull;</span>
                       <span className="text-xs text-slate-400">{formatLocalDateTime(selectedIncident.created_at)}</span>
                     </div>
@@ -340,10 +359,10 @@ export default function IncidentsPage() {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={handleExportTimelineCsv}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.09] hover:bg-slate-800 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                       title="Export Incident Timeline CSV"
                     >
-                      <Download className="w-3.5 h-3.5 text-cyan-400" />
+                      <Download className="w-3.5 h-3.5 text-sky-300" />
                       <span>Export Timeline CSV</span>
                     </button>
                     <button
@@ -356,9 +375,9 @@ export default function IncidentsPage() {
                     </button>
                     <a
                       href={`/ai-analyst?type=incident&target=${selectedIncident.id}`}
-                      className="px-3 py-1.5 rounded-lg bg-cyan-950 border border-cyan-800 text-cyan-300 hover:bg-cyan-900 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                      className="px-3 py-1.5 rounded-lg bg-sky-400/10 border border-sky-300/25 text-sky-300 hover:bg-cyan-900 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                     >
-                      <Bot className="w-4 h-4 text-cyan-400" />
+                      <Bot className="w-4 h-4 text-sky-300" />
                       <span>AI Advisory Briefing</span>
                     </a>
                   </div>
@@ -370,14 +389,14 @@ export default function IncidentsPage() {
                     Incident Lifecycle State
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    {["New", "Acknowledged", "Investigating", "Contained", "Resolved", "Closed"].map((st) => (
+                    {["NEW", "TRIAGED", "INVESTIGATING", "CONTAINMENT", "ERADICATION", "RECOVERY", "RESOLVED", "CLOSED"].map((st) => (
                       <button
                         key={st}
                         onClick={() => handleUpdateStatus(st)}
                         className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                          selectedIncident.status === st
+                          selectedIncident.status?.toUpperCase() === st
                             ? "bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-950"
-                            : "bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200"
+                            : "bg-white/[0.04] border border-white/[0.09] text-slate-400 hover:text-slate-200"
                         }`}
                       >
                         {st}
@@ -387,12 +406,12 @@ export default function IncidentsPage() {
                 </div>
 
                 {/* Detail View Tabs: Overview vs Timeline vs Notes */}
-                <div className="flex border-b border-slate-800 text-xs font-semibold gap-6 pt-2">
+                <div className="flex border-b border-white/[0.08] text-xs font-semibold gap-6 pt-2">
                   <button
                     onClick={() => setActiveDetailTab("overview")}
                     className={`pb-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
                       activeDetailTab === "overview"
-                        ? "border-cyan-400 text-cyan-300"
+                        ? "border-cyan-400 text-sky-300"
                         : "border-transparent text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -403,7 +422,7 @@ export default function IncidentsPage() {
                     onClick={() => setActiveDetailTab("timeline")}
                     className={`pb-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
                       activeDetailTab === "timeline"
-                        ? "border-cyan-400 text-cyan-300"
+                        ? "border-cyan-400 text-sky-300"
                         : "border-transparent text-slate-400 hover:text-slate-200"
                     }`}
                   >
@@ -414,12 +433,29 @@ export default function IncidentsPage() {
                     onClick={() => setActiveDetailTab("comments")}
                     className={`pb-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
                       activeDetailTab === "comments"
-                        ? "border-cyan-400 text-cyan-300"
+                        ? "border-cyan-400 text-sky-300"
                         : "border-transparent text-slate-400 hover:text-slate-200"
                     }`}
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span>Analyst Notes ({selectedIncident.comments?.length || 0})</span>
+                  </button>
+                  <button
+                    onClick={async () => {
+                      setActiveDetailTab("evidence");
+                      try {
+                        const rows = await fetchApi(`/incidents/${selectedIncident.id}/evidence`);
+                        setEvidenceList(rows || []);
+                      } catch {}
+                    }}
+                    className={`pb-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
+                      activeDetailTab === "evidence"
+                        ? "border-cyan-400 text-sky-300"
+                        : "border-transparent text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>Evidence ({evidenceList.length})</span>
                   </button>
                 </div>
 
@@ -434,7 +470,7 @@ export default function IncidentsPage() {
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                      <div className="p-3.5 rounded-lg bg-white/[0.04] border border-white/[0.09] space-y-1">
                         <span className="text-slate-400 font-medium">Related IP Addresses:</span>
                         <div className="flex flex-wrap gap-1.5 mt-1">
                           {(() => {
@@ -445,7 +481,7 @@ export default function IncidentsPage() {
                                   <a
                                     key={i}
                                     href={`/ip-intel?target=${ip}`}
-                                    className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 font-mono text-[11px] border border-cyan-800 hover:underline"
+                                    className="px-2 py-0.5 rounded bg-cyan-950 text-sky-300 font-mono text-[11px] border border-cyan-800 hover:underline"
                                   >
                                     {ip}
                                   </a>
@@ -460,7 +496,7 @@ export default function IncidentsPage() {
                         </div>
                       </div>
 
-                      <div className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                      <div className="p-3.5 rounded-lg bg-white/[0.04] border border-white/[0.09] space-y-1">
                         <span className="text-slate-400 font-medium">Impacted Internal Assets:</span>
                         <div className="flex flex-wrap gap-1.5 mt-1">
                           {(() => {
@@ -492,7 +528,7 @@ export default function IncidentsPage() {
                       <span>Unified record of all alert attachments, status mutations, analyst notes, and AI briefings</span>
                       <button
                         onClick={handleExportTimelineCsv}
-                        className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-semibold"
+                        className="text-sky-300 hover:text-sky-300 flex items-center gap-1 font-semibold"
                       >
                         <Download className="w-3 h-3" />
                         <span>Download CSV</span>
@@ -506,7 +542,7 @@ export default function IncidentsPage() {
                         {timeline.map((entry: any, idx: number) => (
                           <div key={idx} className="relative group">
                             <div className="absolute -left-[31px] top-1 w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-[#0F172A]" />
-                            <div className="p-3.5 rounded-lg bg-slate-900/70 border border-slate-800 hover:border-slate-700 transition-colors">
+                            <div className="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.08] hover:border-slate-700 transition-colors">
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] mb-1">
                                 <div className="flex items-center gap-2">
                                   <span className="font-bold text-slate-200">{entry.title}</span>
@@ -542,7 +578,7 @@ export default function IncidentsPage() {
                     <div className="space-y-2 max-h-64 overflow-y-auto">
                       {selectedIncident.comments?.length > 0 ? (
                         selectedIncident.comments.map((cm: any) => (
-                          <div key={cm.id} className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 text-xs">
+                          <div key={cm.id} className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs">
                             <div className="flex items-center justify-between text-slate-400 mb-1">
                               <span className="font-semibold text-slate-200">{cm.user_name || "Analyst"}</span>
                               <span className="text-[10px] font-mono">{formatLocalTime(cm.created_at)}</span>
@@ -562,7 +598,7 @@ export default function IncidentsPage() {
                         value={commentText}
                         onChange={(e) => setCommentText(e.target.value)}
                         placeholder="Add investigation findings or containment note..."
-                        className="flex-1 px-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                        className="flex-1 px-3 py-2 text-xs rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                       />
                       <button
                         type="submit"
@@ -575,9 +611,103 @@ export default function IncidentsPage() {
                     </form>
                   </div>
                 )}
+
+                {/* TAB 4: Evidence & Integrity */}
+                {activeDetailTab === "evidence" && (
+                  <div className="space-y-4 text-xs">
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!evidenceTitle.trim() || !evidenceContent.trim()) return;
+                        setUploadingEvidence(true);
+                        try {
+                          await fetchApi(`/incidents/${selectedIncident.id}/evidence`, {
+                            method: "POST",
+                            body: JSON.stringify({
+                              title: evidenceTitle,
+                              evidence_source: "analyst_collection",
+                              filename: "artifact.txt",
+                              content_text: evidenceContent,
+                              preservation_status: "LEGAL_HOLD",
+                            }),
+                          });
+                          setEvidenceTitle("");
+                          setEvidenceContent("");
+                          const rows = await fetchApi(`/incidents/${selectedIncident.id}/evidence`);
+                          setEvidenceList(rows || []);
+                        } catch (err: any) {
+                          alert(`Failed to upload evidence: ${err.message}`);
+                        } finally {
+                          setUploadingEvidence(false);
+                        }
+                      }}
+                      className="p-3.5 rounded-lg bg-white/[0.03] border border-white/[0.08] space-y-2"
+                    >
+                      <div className="font-semibold text-slate-200">Attach Preserved Evidence Artifact</div>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Evidence title (e.g., Process Snapshot)"
+                        value={evidenceTitle}
+                        onChange={(e) => setEvidenceTitle(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded bg-white/[0.03] border border-white/[0.08] text-slate-200"
+                      />
+                      <textarea
+                        rows={3}
+                        required
+                        placeholder="Artifact content..."
+                        value={evidenceContent}
+                        onChange={(e) => setEvidenceContent(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded bg-white/[0.03] border border-white/[0.08] text-slate-200 font-mono"
+                      />
+                      <button
+                        type="submit"
+                        disabled={uploadingEvidence}
+                        className="px-3 py-1.5 rounded bg-cyan-500 text-slate-950 font-semibold hover:bg-cyan-400 disabled:opacity-50"
+                      >
+                        {uploadingEvidence ? "Hashing & Storing..." : "Attach Evidence"}
+                      </button>
+                    </form>
+
+                    <div className="space-y-2">
+                      {evidenceList.length > 0 ? (
+                        evidenceList.map((ev) => {
+                          const ver = evidenceVerifyResult[ev.id];
+                          return (
+                            <div key={ev.id} className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.08] space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-200">{ev.title}</span>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await fetchApi(`/incidents/${selectedIncident.id}/evidence/${ev.id}/verify`);
+                                    setEvidenceVerifyResult((prev) => ({ ...prev, [ev.id]: res }));
+                                  }}
+                                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700"
+                                >
+                                  Verify SHA-256
+                                </button>
+                              </div>
+                              <div className="text-[11px] text-slate-400 font-mono break-all">
+                                SHA-256: {ev.sha256_hash} · {ev.file_size} bytes · {ev.preservation_status}
+                              </div>
+                              {ver && (
+                                <div className={`text-[11px] font-semibold ${ver.integrity_valid ? "text-emerald-400" : "text-red-400"}`}>
+                                  {ver.integrity_valid ? "Integrity Verified (SHA-256 Match)" : `Integrity FAILED (${ver.actual_sha256})`}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <p className="text-slate-500 italic">No evidence artifacts attached to this incident.</p>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
-              <div className="p-12 text-center text-slate-500 text-xs rounded-xl bg-[#0F172A] border border-slate-800">
+              <div className="p-12 text-center text-slate-500 text-xs rounded-2xl soc-glass-panel">
                 Select an incident from the ledger to inspect evidence and update case status.
               </div>
             )}
@@ -587,7 +717,7 @@ export default function IncidentsPage() {
         {/* Modal: Create Incident */}
         {createModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-            <div className="w-full max-w-lg rounded-xl border border-slate-800 bg-[#0B1120] p-6 shadow-2xl">
+            <div className="w-full max-w-lg rounded-2xl soc-glass-panel p-6 shadow-2xl">
               <h2 className="text-base font-semibold text-slate-100 mb-1">Open Security Incident Case</h2>
               <p className="text-xs text-slate-400 mb-4">Initialize tracking for a confirmed threat or anomaly</p>
               <form onSubmit={handleCreateIncident} className="space-y-4 text-xs">
@@ -599,7 +729,7 @@ export default function IncidentsPage() {
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder="e.g. Inbound Credential Stuffing Burst on Production Database"
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   />
                 </div>
                 <div>
@@ -607,7 +737,7 @@ export default function IncidentsPage() {
                   <select
                     value={newSeverity}
                     onChange={(e) => setNewSeverity(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   >
                     <option value="Critical">Critical (Immediate Outage / Breach)</option>
                     <option value="High">High (Active Targeted Attack)</option>
@@ -623,7 +753,7 @@ export default function IncidentsPage() {
                     value={newDesc}
                     onChange={(e) => setNewDesc(e.target.value)}
                     placeholder="Document affected hosts, source IP addresses, detection indicators, and triage steps..."
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   />
                 </div>
                 <div className="flex justify-end gap-3 pt-2">
@@ -649,8 +779,8 @@ export default function IncidentsPage() {
         {/* Modal: Response Playbooks & Execution Approval */}
         {playbookModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-            <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-[#0B1120] p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+            <div className="w-full max-w-2xl rounded-2xl soc-glass-panel p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
                 <div className="flex items-center gap-2">
                   <Zap className="w-5 h-5 text-red-400" />
                   <div>
@@ -681,7 +811,7 @@ export default function IncidentsPage() {
                   <select
                     value={selectedPlaybookId}
                     onChange={(e) => setSelectedPlaybookId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   >
                     {playbooks.map((pb) => (
                       <option key={pb.id} value={pb.id}>
@@ -698,7 +828,7 @@ export default function IncidentsPage() {
 
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1">Target Context</label>
-                  <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 font-mono text-[11px] space-y-1">
+                  <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.08] text-slate-400 font-mono text-[11px] space-y-1">
                     <div>Incident: {selectedIncident?.title || "N/A"}</div>
                     <div>Asset ID: {selectedIncident?.related_asset_ids_json || "None"}</div>
                     <div>Target IP: {selectedIncident?.related_ip_addresses_json || "None"}</div>
@@ -713,7 +843,7 @@ export default function IncidentsPage() {
                     value={playbookReason}
                     onChange={(e) => setPlaybookReason(e.target.value)}
                     placeholder="e.g. Active C2 beacon observed on endpoint; isolating to prevent lateral movement"
-                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                    className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
                   />
                 </div>
 
@@ -739,7 +869,7 @@ export default function IncidentsPage() {
                     executions.map((exec) => (
                       <div
                         key={exec.id}
-                        className="p-3 rounded-lg bg-slate-950 border border-slate-800/80 text-xs space-y-2"
+                        className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.08]/80 text-xs space-y-2"
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-slate-200 line-clamp-1">{exec.action_preview}</span>
@@ -764,7 +894,7 @@ export default function IncidentsPage() {
                           <div className="flex items-center justify-end gap-2 pt-1">
                             <button
                               onClick={() => handleDecision(exec.id, "Rejected")}
-                              className="px-2.5 py-1 rounded bg-slate-900 border border-slate-800 hover:bg-slate-800 text-red-400 text-[11px] font-semibold flex items-center gap-1"
+                              className="px-2.5 py-1 rounded bg-white/[0.04] border border-white/[0.09] hover:bg-slate-800 text-red-400 text-[11px] font-semibold flex items-center gap-1"
                             >
                               <X className="w-3 h-3" />
                               <span>Reject</span>

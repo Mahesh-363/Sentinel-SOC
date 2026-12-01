@@ -1,9 +1,19 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { AppShell } from "../../components/layout/AppShell";
 import { fetchApi } from "../../lib/api";
 import { formatLocalTime } from "../../lib/date";
+import {
+  PageHeader,
+  ChartCard,
+  GlassPanel,
+  GlassCard,
+  StatusBadge,
+  SkeletonBlock,
+  ErrorState,
+} from "../../components/ui/DesignSystem";
 import {
   ShieldAlert,
   Server,
@@ -15,12 +25,13 @@ import {
   RefreshCw,
   Sparkles,
   CheckCircle,
-  AlertTriangle,
+  ShieldCheck,
+  Radar,
 } from "lucide-react";
 import {
   ResponsiveContainer,
-  LineChart,
-  Line,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   Tooltip,
@@ -34,13 +45,19 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadStats = async () => {
     try {
       const data = await fetchApi("/dashboard/stats");
+      setError(null);
       setStats(data);
-    } catch (e) {
+    } catch (e: any) {
       console.error("Failed to load dashboard metrics", e);
+      if (e?.status === 401) {
+        return;
+      }
+      setError(e?.message || "Failed to load command centre telemetry.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -49,7 +66,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     loadStats();
-    const interval = setInterval(loadStats, 15000); // 15s refresh
+    const interval = setInterval(loadStats, 15000);
     return () => clearInterval(interval);
   }, []);
 
@@ -63,369 +80,569 @@ export default function DashboardPage() {
     High: "#f97316",
     Medium: "#f59e0b",
     Low: "#3b82f6",
-    Informational: "#64748b",
+    Informational: "#94a3b8",
   };
 
   const barData = stats
     ? Object.entries(stats.severity_distribution || {}).map(([sev, count]) => ({
         name: sev,
-        count: count,
-        color: severityColors[sev] || "#06b6d4",
+        count: Number(count || 0),
+        color: severityColors[sev] || "#7dd3fc",
       }))
     : [];
 
+  const trendData = stats?.event_trend_24h || [];
+  const hasTrendData = trendData.some((p: any) => Number(p?.events || 0) > 0);
+  const hasBarData = barData.some((b) => b.count > 0);
+
+  const riskScore = stats?.fleet_average_risk_score ?? 0;
+  const totalAssets = stats?.total_assets ?? 0;
+  const onlineSensors = stats?.online_sensors ?? 0;
+  const totalSensors = onlineSensors + (stats?.offline_sensors ?? 0);
+
+  const postureTone =
+    totalAssets === 0
+      ? "slate"
+      : riskScore >= 60
+      ? "red"
+      : riskScore >= 30
+      ? "amber"
+      : "emerald";
+  const postureLabel =
+    totalAssets === 0
+      ? "Pending"
+      : riskScore >= 60
+      ? "Elevated"
+      : riskScore >= 30
+      ? "Moderate"
+      : "Nominal";
+
+  const recommendations: {
+    title: string;
+    detail: string;
+    href: string;
+    cta: string;
+    tone: "ice" | "amber" | "red";
+  }[] = [];
+
+  if (totalAssets === 0 || onlineSensors === 0) {
+    recommendations.push({
+      title: "Enroll an Endpoint Sensor",
+      detail:
+        "No active sensors are currently reporting telemetry. Deploy the lightweight sensor to begin posture & event monitoring.",
+      href: "/sensors",
+      cta: "Open Sensors",
+      tone: "ice",
+    });
+  }
+  if ((stats?.critical_high_alerts ?? 0) > 0) {
+    recommendations.push({
+      title: `${stats.critical_high_alerts} Critical/High Alert(s) Require Triage`,
+      detail:
+        "Review correlated detections and escalate confirmed threats into incident response workflows.",
+      href: "/detections",
+      cta: "Review Detections",
+      tone: "red",
+    });
+  }
+  if ((stats?.open_incidents ?? 0) > 0) {
+    recommendations.push({
+      title: `${stats.open_incidents} Open Incident(s) Active`,
+      detail:
+        "Verify SHA-256 evidence integrity and manage approval-gated containment playbooks.",
+      href: "/incidents",
+      cta: "Investigate Incidents",
+      tone: "amber",
+    });
+  }
+  if (recommendations.length === 0) {
+    recommendations.push({
+      title: "Baseline Posture Nominal",
+      detail:
+        "Continue periodic vulnerability assessments and LAN discovery scans to maintain continuous visibility.",
+      href: "/vulnerabilities",
+      cta: "View Vulnerabilities",
+      tone: "ice",
+    });
+  }
+
   return (
     <AppShell>
-      <div className="space-y-6">
-        {/* Page Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-              Security Operations Center Overview
-            </h1>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Live telemetry, endpoint sensor status, network visibility, and threat detections
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={handleRefresh}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300 hover:text-cyan-400 hover:border-slate-700 transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              <span>Refresh Metrics</span>
-            </button>
-            <a
-              href="/simulation"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950/80 border border-cyan-500/40 text-xs font-semibold text-cyan-300 hover:bg-cyan-900/80 transition-colors"
-            >
-              <span>Attack Simulation Lab</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
+      <div className="space-y-6 max-w-[1600px] mx-auto">
+        <PageHeader
+          moduleCode="COMMAND"
+          title="Security Operations Center Overview"
+          subtitle="Live telemetry, endpoint sensor health, network visibility, and correlated threat detections"
+          icon={<Radar className="w-5 h-5" />}
+          actions={
+            <>
+              <button type="button" onClick={handleRefresh} className="soc-btn-secondary">
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-sky-300" : ""}`} />
+                <span>Refresh Metrics</span>
+              </button>
+              <Link href="/network?action=scan" className="soc-btn-secondary">
+                <span>Quick Scan</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+              <Link href="/simulation" className="soc-btn-primary">
+                <span>Attack Simulation Lab</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </Link>
+            </>
+          }
+        />
 
-        {/* Primary Metric KPI Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[11px] font-medium uppercase tracking-wider">Registered Assets</span>
-              <Server className="w-4 h-4 text-cyan-400" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-100">{stats?.total_assets ?? 0}</div>
-            <div className="mt-1 text-[10px] text-slate-400">Monitored endpoints &amp; servers</div>
-          </div>
+        {error && <ErrorState message={error} onRetry={handleRefresh} />}
 
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[11px] font-medium uppercase tracking-wider">Active Sensors</span>
-              <Cpu className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-emerald-400">
-              {stats?.online_sensors ?? 0} <span className="text-xs text-slate-400 font-normal">/ {(stats?.online_sensors || 0) + (stats?.offline_sensors || 0)}</span>
-            </div>
-            <div className="mt-1 text-[10px] text-slate-400">{stats?.offline_sensors ?? 0} offline or pending</div>
-          </div>
-
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[11px] font-medium uppercase tracking-wider">Events (24h)</span>
-              <Activity className="w-4 h-4 text-blue-400" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-100">{stats?.total_events_24h ?? 0}</div>
-            <div className="mt-1 text-[10px] text-slate-400">Real &amp; simulated logs</div>
-          </div>
-
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[11px] font-medium uppercase tracking-wider">Critical/High</span>
-              <ShieldAlert className="w-4 h-4 text-red-400" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-red-400">{stats?.critical_high_alerts ?? 0}</div>
-            <div className="mt-1 text-[10px] text-slate-400">Active threat detections</div>
-          </div>
-
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[11px] font-medium uppercase tracking-wider">Open Incidents</span>
-              <AlertOctagon className="w-4 h-4 text-amber-400" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-amber-400">{stats?.open_incidents ?? 0}</div>
-            <div className="mt-1 text-[10px] text-slate-400">Under SOC investigation</div>
-          </div>
-
-          <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[11px] font-medium uppercase tracking-wider">LAN Devices</span>
-              <Network className="w-4 h-4 text-purple-400" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-purple-300">{stats?.network_devices_count ?? 0}</div>
-            <div className="mt-1 text-[10px] text-slate-400">Discovered neighbors</div>
-          </div>
-        </div>
-
-        {/* Fleet Risk & Telemetry Segregation Strip */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-xs">
-            <div>
-              <span className="text-slate-400 text-[11px] block">Fleet Average Risk Score</span>
-              <span className="font-semibold text-slate-200 mt-0.5 block">
-                {stats?.fleet_average_risk_score ?? 15} / 100
-                <span className={`ml-2 px-1.5 py-0.2 rounded text-[10px] ${
-                  (stats?.fleet_average_risk_score ?? 15) >= 60 ? "bg-red-950 text-red-400" :
-                  (stats?.fleet_average_risk_score ?? 15) >= 30 ? "bg-amber-950 text-amber-400" :
-                  "bg-emerald-950 text-emerald-400"
-                }`}>
-                  {(stats?.fleet_average_risk_score ?? 15) >= 60 ? "Elevated" : (stats?.fleet_average_risk_score ?? 15) >= 30 ? "Moderate" : "Nominal"}
-                </span>
-              </span>
-            </div>
-            <div className="text-right">
-              <span className="text-[11px] text-slate-400 block">High Risk Endpoints</span>
-              <span className="text-sm font-bold text-red-400">{stats?.high_risk_assets_count ?? 0}</span>
-            </div>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-xs">
-            <div>
-              <span className="text-slate-400 text-[11px] block">Verified Genuine Telemetry</span>
-              <span className="font-semibold text-cyan-300 mt-0.5 block">
-                {stats?.genuine_events_24h ?? 0} observations (24h)
-              </span>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-cyan-950 border border-cyan-800/60 text-cyan-300 font-mono text-[10px]">
-              OBSERVED
-            </span>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-xs">
-            <div>
-              <span className="text-slate-400 text-[11px] block">Attack Lab Simulated Signals</span>
-              <span className="font-semibold text-amber-400 mt-0.5 block">
-                {stats?.simulated_events_24h ?? 0} events &bull; {stats?.simulated_incidents_count ?? 0} incident(s)
-              </span>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-amber-950 border border-amber-800/60 text-amber-400 font-mono text-[10px]">
-              SIMULATED
-            </span>
-          </div>
-        </div>
-
-        {/* Charts: Event Trends & Severity Distribution */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 p-5 rounded-xl bg-[#0F172A] border border-slate-800">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-200">Security Telemetry Ingestion Trend (24h)</h2>
-                <p className="text-xs text-slate-400">Hourly volume of endpoint and network security events</p>
+        {(!error || stats) && (
+          <>
+            {/* Top Row: 4 Spacious Minimal Enterprise Glass KPI Cards */}
+            {loading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <SkeletonBlock key={i} className="h-36" />
+                ))}
               </div>
-              <span className="text-[11px] text-cyan-400 font-mono">Real Application Data</span>
-            </div>
-            <div className="h-60 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={stats?.event_trend_24h || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 11 }} />
-                  <YAxis stroke="#64748b" tick={{ fontSize: 11 }} allowDecimals={false} />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: "#0b1120", borderColor: "#334155", borderRadius: "8px", fontSize: "12px" }}
-                  />
-                  <Line type="monotone" dataKey="events" stroke="#06b6d4" strokeWidth={2} dot={{ r: 3, fill: "#06b6d4" }} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800">
-            <h2 className="text-sm font-semibold text-slate-200 mb-1">Severity Distribution</h2>
-            <p className="text-xs text-slate-400 mb-4">Categorized threat weight</p>
-            <div className="h-60 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={barData} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" horizontal={false} />
-                  <XAxis type="number" stroke="#64748b" tick={{ fontSize: 11 }} allowDecimals={false} />
-                  <YAxis type="category" dataKey="name" stroke="#64748b" tick={{ fontSize: 11 }} width={90} />
-                  <Tooltip contentStyle={{ backgroundColor: "#0b1120", borderColor: "#334155", borderRadius: "8px", fontSize: "12px" }} />
-                  <Bar dataKey="count" radius={[0, 4, 4, 0]}>
-                    {barData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div>
-
-        {/* Tables: Suspicious IPs & Security Activity */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Recently Detected Suspicious IPs */}
-          <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-semibold text-slate-200">Observed Suspicious IP Indicators</h2>
-              <a href="/ip-intel" className="text-xs text-cyan-400 hover:underline">
-                Investigate in IP Explorer &rarr;
-              </a>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400 font-medium">
-                    <th className="pb-2">IP Address</th>
-                    <th className="pb-2">Triggered Rule</th>
-                    <th className="pb-2">Severity</th>
-                    <th className="pb-2">Source</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60">
-                  {stats?.recent_suspicious_ips?.length > 0 ? (
-                    stats.recent_suspicious_ips.map((item: any, idx: number) => (
-                      <tr key={idx} className="hover:bg-slate-900/50">
-                        <td className="py-2.5 font-mono text-cyan-300 font-medium">{item.ip}</td>
-                        <td className="py-2.5 text-slate-300 truncate max-w-[160px]">{item.rule}</td>
-                        <td className="py-2.5">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                              item.severity === "Critical"
-                                ? "bg-red-950/80 text-red-400 border border-red-800/50"
-                                : item.severity === "High"
-                                ? "bg-orange-950/80 text-orange-400 border border-orange-800/50"
-                                : "bg-amber-950/80 text-amber-400 border border-amber-800/50"
-                            }`}
-                          >
-                            {item.severity}
-                          </span>
-                        </td>
-                        <td className="py-2.5">
-                          {item.is_simulated ? (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">
-                              SIMULATED
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-slate-400">TELEMETRY</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={4} className="py-6 text-center text-slate-500">
-                        No suspicious IPs observed in recent telemetry window.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Recent Security Activity Stream */}
-          <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-semibold text-slate-200">Recent Security Activity Stream</h2>
-              <a href="/events" className="text-xs text-cyan-400 hover:underline">
-                View All Events &rarr;
-              </a>
-            </div>
-            <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-              {stats?.recent_activity?.length > 0 ? (
-                stats.recent_activity.map((ev: any) => (
-                  <div
-                    key={ev.id}
-                    className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 flex items-center justify-between text-xs"
-                  >
-                    <div className="truncate pr-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-slate-200 truncate">{ev.title}</span>
-                        {ev.is_simulated && (
-                          <span className="text-[9px] px-1 py-0.2 rounded bg-purple-950 text-purple-300 border border-purple-800">
-                            SIMULATED
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                        {ev.source_ip || "Internal"} &rarr; {ev.destination_ip || "N/A"}
-                      </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                {/* 1. Fleet Posture & Risk */}
+                <GlassCard className="p-5 flex flex-col justify-between">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                      Fleet Average Risk Score
+                    </span>
+                    <StatusBadge tone={postureTone}>{postureLabel}</StatusBadge>
+                  </div>
+                  <div className="mt-4 flex items-baseline justify-between gap-3">
+                    <div className="text-3xl font-semibold tracking-tight text-slate-50">
+                      {totalAssets > 0 ? `${riskScore}` : "0"}
+                      <span className="text-sm font-normal text-slate-400"> / 100</span>
                     </div>
-                    <div className="text-right flex-shrink-0">
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                          ev.severity === "Critical"
-                            ? "text-red-400"
-                            : ev.severity === "High"
-                            ? "text-orange-400"
-                            : "text-slate-400"
-                        }`}
-                      >
-                        {ev.severity}
-                      </span>
-                      <div className="text-[10px] text-slate-500 mt-0.5">
-                        {formatLocalTime(ev.timestamp)}
-                      </div>
+                    <div className="text-right text-[11px] text-slate-400">
+                      <span className="text-red-300 font-semibold">
+                        {stats?.high_risk_assets_count ?? 0}
+                      </span>{" "}
+                      high risk endpoints
                     </div>
                   </div>
-                ))
-              ) : (
-                <div className="py-8 text-center text-slate-500 text-xs">No recent events logged.</div>
-              )}
-            </div>
-          </div>
-        </div>
+                  <div className="mt-4 pt-3 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-slate-400">
+                    <span>
+                      Genuine: <strong className="text-sky-300">{stats?.genuine_events_24h ?? 0}</strong>
+                    </span>
+                    <span>
+                      Simulated: <strong className="text-amber-300">{stats?.simulated_events_24h ?? 0}</strong>
+                    </span>
+                  </div>
+                </GlassCard>
 
-        {/* Integration Health Matrix */}
-        <div className="p-4 rounded-xl bg-[#0B1120] border border-slate-800">
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-            System &amp; Integration Health Matrix
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <div className="text-slate-400 text-[11px]">Database Dialect</div>
-              <div className="font-semibold text-slate-200 mt-1 uppercase flex items-center gap-1.5">
-                <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
-                {stats?.integration_health?.database?.dialect || "SQL"}
+                {/* 2. Registered Assets & Sensors */}
+                <GlassCard className="p-5 flex flex-col justify-between">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                      Registered Assets
+                    </span>
+                    <div className="w-8 h-8 rounded-xl bg-sky-400/10 border border-sky-300/25 flex items-center justify-center text-sky-300">
+                      <Server className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <div className="mt-4 flex items-baseline justify-between gap-3">
+                    <Link href="/assets" className="text-3xl font-semibold tracking-tight text-slate-50 hover:text-sky-300 transition-colors">
+                      {totalAssets}
+                    </Link>
+                    <Link href="/sensors" className="text-right text-[11px] text-slate-400 hover:text-slate-200">
+                      <span className="block text-slate-400 uppercase tracking-wider text-[10px]">
+                        Active Sensors
+                      </span>
+                      <span className="text-emerald-300 font-semibold text-sm">
+                        {onlineSensors}
+                      </span>{" "}
+                      / {totalSensors}
+                    </Link>
+                  </div>
+                  <div className="mt-4 pt-3 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+                      {stats?.offline_sensors ?? 0} offline or pending
+                    </span>
+                    <Link href="/sensors" className="text-sky-300 hover:underline">
+                      Manage &rarr;
+                    </Link>
+                  </div>
+                </GlassCard>
+
+                {/* 3. Alerts & Open Incidents */}
+                <GlassCard className="p-5 flex flex-col justify-between">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                      Open Incidents
+                    </span>
+                    <div className="w-8 h-8 rounded-xl bg-amber-400/10 border border-amber-400/25 flex items-center justify-center text-amber-300">
+                      <AlertOctagon className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <div className="mt-4 flex items-baseline justify-between gap-3">
+                    <Link href="/incidents" className="text-3xl font-semibold tracking-tight text-amber-300">
+                      {stats?.open_incidents ?? 0}
+                    </Link>
+                    <Link href="/detections" className="text-right text-[11px] text-slate-400 hover:text-slate-200">
+                      <span className="block text-slate-400 uppercase tracking-wider text-[10px]">
+                        Critical / High Alerts
+                      </span>
+                      <span className="text-red-400 font-semibold text-sm">
+                        {stats?.critical_high_alerts ?? 0}
+                      </span>
+                    </Link>
+                  </div>
+                  <div className="mt-4 pt-3 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5 text-red-400" />
+                      Under SOC investigation
+                    </span>
+                    <Link href="/incidents" className="text-sky-300 hover:underline">
+                      Triage &rarr;
+                    </Link>
+                  </div>
+                </GlassCard>
+
+                {/* 4. Events (24h) & LAN Devices */}
+                <GlassCard className="p-5 flex flex-col justify-between">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                      Events (24h)
+                    </span>
+                    <div className="w-8 h-8 rounded-xl bg-blue-400/10 border border-blue-400/25 flex items-center justify-center text-blue-300">
+                      <Activity className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <div className="mt-4 flex items-baseline justify-between gap-3">
+                    <Link href="/events" className="text-3xl font-semibold tracking-tight text-slate-50 hover:text-sky-300 transition-colors">
+                      {stats?.total_events_24h ?? 0}
+                    </Link>
+                    <Link href="/network" className="text-right text-[11px] text-slate-400 hover:text-slate-200">
+                      <span className="block text-slate-400 uppercase tracking-wider text-[10px]">
+                        LAN Devices
+                      </span>
+                      <span className="text-sky-300 font-semibold text-sm">
+                        {stats?.network_devices_count ?? 0}
+                      </span>
+                    </Link>
+                  </div>
+                  <div className="mt-4 pt-3 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Network className="w-3.5 h-3.5 text-sky-300" />
+                      Real &amp; simulated logs
+                    </span>
+                    <Link href="/network" className="text-sky-300 hover:underline">
+                      Explore &rarr;
+                    </Link>
+                  </div>
+                </GlassCard>
               </div>
+            )}
+
+            {/* Middle Row: Asymmetric 12-Col Analytics */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <ChartCard
+                title="Security Telemetry Ingestion Trend (24h)"
+                subtitle="Hourly volume of endpoint and network security events"
+                loading={loading}
+                empty={!loading && !hasTrendData && trendData.length === 0}
+                emptyMessage="No hourly event telemetry recorded in the last 24 hours."
+                action={
+                  <StatusBadge tone="ice" dot>
+                    Observed Telemetry
+                  </StatusBadge>
+                }
+                className="lg:col-span-8"
+              >
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={trendData}>
+                      <defs>
+                        <linearGradient id="socIceArea" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#7dd3fc" stopOpacity={0.32} />
+                          <stop offset="95%" stopColor="#7dd3fc" stopOpacity={0.0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+                      <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 11, fill: "#94a3b8" }} />
+                      <YAxis stroke="#64748b" tick={{ fontSize: 11, fill: "#94a3b8" }} allowDecimals={false} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "rgba(15, 23, 42, 0.9)",
+                          backdropFilter: "blur(12px)",
+                          borderColor: "rgba(125,211,252,0.3)",
+                          borderRadius: "12px",
+                          fontSize: "12px",
+                          color: "#f1f5f9",
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="events"
+                        stroke="#7dd3fc"
+                        strokeWidth={2}
+                        fillOpacity={1}
+                        fill="url(#socIceArea)"
+                        isAnimationActive={false}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </ChartCard>
+
+              <ChartCard
+                title="Severity Distribution"
+                subtitle="Categorized threat weight across detections"
+                loading={loading}
+                empty={!loading && !hasBarData && barData.length === 0}
+                emptyMessage="No categorized severity events recorded yet."
+                className="lg:col-span-4"
+              >
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={barData} layout="vertical">
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="rgba(148,163,184,0.12)"
+                        horizontal={false}
+                      />
+                      <XAxis
+                        type="number"
+                        stroke="#64748b"
+                        tick={{ fontSize: 11, fill: "#94a3b8" }}
+                        allowDecimals={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        stroke="#64748b"
+                        tick={{ fontSize: 11, fill: "#cbd5e1" }}
+                        width={92}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "rgba(15, 23, 42, 0.9)",
+                          backdropFilter: "blur(12px)",
+                          borderColor: "rgba(125,211,252,0.3)",
+                          borderRadius: "12px",
+                          fontSize: "12px",
+                          color: "#f1f5f9",
+                        }}
+                      />
+                      <Bar dataKey="count" radius={[0, 6, 6, 0]} isAnimationActive={false}>
+                        {barData.map((entry, index) => (
+                          <Cell key={`cell-${index}`} fill={entry.color} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </ChartCard>
             </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <div className="text-slate-400 text-[11px]">AI Assistant Provider</div>
-              <div className="font-semibold text-cyan-300 mt-1 flex items-center gap-1.5 truncate">
-                <Sparkles className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
-                <span className="truncate">{stats?.integration_health?.ai_provider?.status || "CONFIGURED"}</span>
-              </div>
+            {/* Bottom Row: Suspicious IPs + Recent Activity + Recommendations */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <GlassPanel className="p-5 sm:p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    Observed Suspicious IP Indicators
+                  </h2>
+                  <Link href="/ip-intel" className="text-xs text-sky-300 hover:underline">
+                    IP Explorer &rarr;
+                  </Link>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/[0.08] text-slate-400 font-medium">
+                        <th className="pb-2.5">IP Address</th>
+                        <th className="pb-2.5">Rule</th>
+                        <th className="pb-2.5">Severity</th>
+                        <th className="pb-2.5">Source</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {stats?.recent_suspicious_ips?.length > 0 ? (
+                        stats.recent_suspicious_ips.map((item: any, idx: number) => (
+                          <tr key={idx} className="hover:bg-white/[0.03]">
+                            <td className="py-2.5 font-mono text-sky-300 font-medium">{item.ip}</td>
+                            <td className="py-2.5 text-slate-300 truncate max-w-[120px]">{item.rule}</td>
+                            <td className="py-2.5">
+                              <StatusBadge
+                                tone={
+                                  item.severity === "Critical" || item.severity === "High"
+                                    ? "red"
+                                    : "amber"
+                                }
+                              >
+                                {item.severity}
+                              </StatusBadge>
+                            </td>
+                            <td className="py-2.5">
+                              <StatusBadge tone={item.is_simulated ? "amber" : "slate"}>
+                                {item.is_simulated ? "SIMULATED" : "TELEMETRY"}
+                              </StatusBadge>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={4} className="py-10 text-center text-slate-500">
+                            No suspicious IPs observed in recent telemetry window.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </GlassPanel>
+
+              <GlassPanel className="p-5 sm:p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    Recent Security Activity Stream
+                  </h2>
+                  <Link href="/events" className="text-xs text-sky-300 hover:underline">
+                    View All &rarr;
+                  </Link>
+                </div>
+                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                  {stats?.recent_activity?.length > 0 ? (
+                    stats.recent_activity.map((ev: any) => (
+                      <div
+                        key={ev.id}
+                        className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] hover:border-sky-300/25 transition-colors flex items-center justify-between text-xs gap-2"
+                      >
+                        <div className="truncate min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-slate-200 truncate">{ev.title}</span>
+                            {ev.is_simulated && (
+                              <StatusBadge tone="amber" className="text-[9px] px-1.5 py-0">
+                                SIMULATED
+                              </StatusBadge>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-mono mt-0.5 truncate">
+                            {ev.source_ip || "Internal"} &rarr; {ev.destination_ip || "N/A"}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              ev.severity === "Critical"
+                                ? "text-red-400"
+                                : ev.severity === "High"
+                                ? "text-orange-400"
+                                : "text-slate-400"
+                            }`}
+                          >
+                            {ev.severity}
+                          </span>
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            {formatLocalTime(ev.timestamp)}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="py-10 text-center text-slate-500 text-xs">
+                      No recent events logged.
+                    </div>
+                  )}
+                </div>
+              </GlassPanel>
+
+              <GlassPanel className="p-5 sm:p-6 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between mb-4">
+                    <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                      Actionable Recommendations
+                    </h2>
+                  </div>
+                  <div className="space-y-3">
+                    {recommendations.map((rec, i) => (
+                      <div
+                        key={i}
+                        className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-100">{rec.title}</span>
+                          <StatusBadge tone={rec.tone}>{rec.tone.toUpperCase()}</StatusBadge>
+                        </div>
+                        <p className="text-[11px] text-slate-400 leading-relaxed">{rec.detail}</p>
+                        <Link
+                          href={rec.href}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300 hover:underline"
+                        >
+                          <span>{rec.cta}</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </Link>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </GlassPanel>
             </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <div className="text-slate-400 text-[11px]">Queue &amp; Caching</div>
-              <div className="font-semibold text-slate-200 mt-1 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                <span>{stats?.integration_health?.redis?.status || "ACTIVE"}</span>
+            {/* System & Integration Health Matrix */}
+            <GlassPanel className="p-5">
+              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-3">
+                System &amp; Integration Health Matrix
               </div>
-            </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div className="text-slate-400 text-[11px]">Database Dialect</div>
+                  <div className="font-semibold text-slate-200 mt-1 uppercase flex items-center gap-1.5">
+                    <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+                    {stats?.integration_health?.database?.dialect || "SQL"}
+                  </div>
+                </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <div className="text-slate-400 text-[11px]">Threat Intel Feed</div>
-              <div className="font-semibold text-slate-300 mt-1 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-cyan-400"></span>
-                <span>{stats?.integration_health?.abuseipdb?.status || "LOCAL CACHE"}</span>
-              </div>
-            </div>
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div className="text-slate-400 text-[11px]">AI Assistant Provider</div>
+                  <div className="font-semibold text-sky-300 mt-1 flex items-center gap-1.5 truncate">
+                    <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    <span className="truncate">
+                      {stats?.integration_health?.ai_provider?.status || "CONFIGURED"}
+                    </span>
+                  </div>
+                </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <div className="text-slate-400 text-[11px]">Email Dispatcher</div>
-              <div className="font-semibold text-slate-400 mt-1 flex items-center gap-1.5 truncate">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                <span className="truncate">SAFE DEV MOCK</span>
-              </div>
-            </div>
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div className="text-slate-400 text-[11px]">Queue &amp; Caching</div>
+                  <div className="font-semibold text-slate-200 mt-1 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                    <span>{stats?.integration_health?.redis?.status || "ACTIVE"}</span>
+                  </div>
+                </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <div className="text-slate-400 text-[11px]">AWS Cloud Security</div>
-              <div className="font-semibold text-slate-400 mt-1">
-                {stats?.integration_health?.aws_cloud?.status || "NOT CONFIGURED"}
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div className="text-slate-400 text-[11px]">Threat Intel Feed</div>
+                  <div className="font-semibold text-slate-300 mt-1 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-sky-300" />
+                    <span>{stats?.integration_health?.abuseipdb?.status || "LOCAL CACHE"}</span>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div className="text-slate-400 text-[11px]">Email Dispatcher</div>
+                  <div className="font-semibold text-slate-400 mt-1 truncate">
+                    {stats?.integration_health?.email_delivery?.status || "NOT CONFIGURED"}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+                  <div className="text-slate-400 text-[11px]">AWS Cloud Security</div>
+                  <div className="font-semibold text-slate-400 mt-1">
+                    {stats?.integration_health?.aws_cloud?.status || "NOT CONFIGURED"}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-        </div>
+            </GlassPanel>
+          </>
+        )}
       </div>
     </AppShell>
   );

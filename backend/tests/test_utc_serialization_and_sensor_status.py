@@ -54,6 +54,7 @@ def test_utc_datetime_helpers_and_pydantic_serializer():
 def test_compute_sensor_status_preserves_online_offline_logic():
     now = datetime(2026, 11, 25, 12, 0, 0)  # naive UTC matching DB storage
     timeout = settings.SENSOR_HEARTBEAT_TIMEOUT_SECONDS
+    offline_timeout = settings.SENSOR_OFFLINE_AFTER_SECONDS
 
     revoked = Sensor(
         name="revoked-host",
@@ -106,7 +107,7 @@ def test_compute_sensor_status_preserves_online_offline_logic():
     )
     assert compute_sensor_status(boundary_online, now=now) == "Online"
 
-    stale_offline = Sensor(
+    stale_sensor = Sensor(
         name="stale-host",
         os_type="Windows",
         status="Online",
@@ -114,7 +115,17 @@ def test_compute_sensor_status_preserves_online_offline_logic():
         is_token_used=True,
         last_heartbeat=now - timedelta(seconds=timeout + 1),
     )
-    assert compute_sensor_status(stale_offline, now=now) == "Offline"
+    assert compute_sensor_status(stale_sensor, now=now) == "Stale"
+
+    offline_sensor = Sensor(
+        name="offline-host",
+        os_type="Windows",
+        status="Online",
+        api_key_hash="test-hash",
+        is_token_used=True,
+        last_heartbeat=now - timedelta(seconds=offline_timeout + 1),
+    )
+    assert compute_sensor_status(offline_sensor, now=now) == "Offline"
 
 
 def test_api_endpoints_serialize_utc_z_timestamps(client: TestClient, db_session):

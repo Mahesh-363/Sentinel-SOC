@@ -3,50 +3,251 @@
 @tailwind utilities;
 
 :root {
-  --background: #090d16;
+  /* Minimal Enterprise Glass — Dark Foundation */
+  --soc-bg-void: #07090f;
+  --soc-bg-base: #0b0f19;
+  --soc-surface-glass: rgba(255, 255, 255, 0.038);
+  --soc-surface-glass-hover: rgba(255, 255, 255, 0.065);
+  --soc-surface-elevated: rgba(17, 24, 39, 0.65);
+
+  /* Glass Borders & Specular Depth */
+  --soc-border-subtle: rgba(255, 255, 255, 0.09);
+  --soc-border-strong: rgba(125, 211, 252, 0.34);
+  --soc-shadow-card:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+    0 16px 40px -16px rgba(0, 0, 0, 0.65);
+  --soc-shadow-glow:
+    inset 0 1px 0 0 rgba(186, 230, 253, 0.16),
+    0 20px 44px -16px rgba(56, 189, 248, 0.16);
+
+  /* Refined Ice-Blue Primary Accent */
+  --soc-accent-ice: #7dd3fc;
+  --soc-accent-ice-strong: #38bdf8;
+  --soc-accent-ice-soft: rgba(125, 211, 252, 0.12);
+
+  /* Semantic Palette */
+  --background: #07090f;
   --foreground: #f1f5f9;
-  --card: #0f172a;
+  --card: rgba(255, 255, 255, 0.04);
   --card-foreground: #f8fafc;
-  --border: #1e293b;
-  --primary: #06b6d4;
-  --primary-foreground: #090d16;
-  --muted: #1e293b;
+  --border: rgba(255, 255, 255, 0.09);
+  --primary: #7dd3fc;
+  --primary-foreground: #07090f;
+  --muted: rgba(255, 255, 255, 0.06);
   --muted-foreground: #94a3b8;
-  --accent: #1e293b;
-  --accent-foreground: #f8fafc;
-  --destructive: #ef4444;
-  --destructive-foreground: #f8fafc;
+}
+
+html.light {
+  /* Minimal Enterprise Glass — Light Foundation (Cool Ice-Mist) */
+  --soc-bg-void: #e9eff6;
+  --soc-bg-base: #f4f7fb;
+  --soc-surface-glass: rgba(255, 255, 255, 0.68);
+  --soc-surface-glass-hover: rgba(255, 255, 255, 0.88);
+  --soc-surface-elevated: rgba(255, 255, 255, 0.85);
+
+  --soc-border-subtle: rgba(255, 255, 255, 0.85);
+  --soc-border-strong: rgba(2, 132, 199, 0.35);
+  --soc-shadow-card:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0 12px 32px -12px rgba(15, 23, 42, 0.1),
+    0 0 0 1px rgba(148, 163, 184, 0.22);
+  --soc-shadow-glow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 1),
+    0 16px 36px -12px rgba(2, 132, 199, 0.18),
+    0 0 0 1px rgba(2, 132, 199, 0.28);
+
+  --soc-accent-ice: #0284c7;
+  --soc-accent-ice-strong: #0369a1;
+  --soc-accent-ice-soft: rgba(2, 132, 199, 0.1);
+
+  --background: #e9eff6;
+  --foreground: #0f172a;
+  --card: rgba(255, 255, 255, 0.72);
+  --card-foreground: #0f172a;
+  --border: rgba(148, 163, 184, 0.28);
+  --primary: #0284c7;
+  --primary-foreground: #ffffff;
+  --muted: rgba(148, 163, 184, 0.16);
+  --muted-foreground: #475569;
 }
 
 body {
   color: var(--foreground);
-  background-color: var(--background);
+  background-color: var(--soc-bg-void);
+  background-image:
+    radial-gradient(ellipse 65% 50% at 12% 8%, rgba(125, 211, 252, 0.14), transparent 55%),
+    radial-gradient(ellipse 55% 45% at 88% 12%, rgba(148, 163, 184, 0.09), transparent 55%),
+    radial-gradient(ellipse 60% 50% at 50% 95%, rgba(56, 189, 248, 0.08), transparent 60%);
+  background-attachment: fixed;
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   overflow-x: hidden;
 }
 
-/* Custom dark scrollbars */
+html.light body {
+  background-color: var(--soc-bg-void);
+  background-image:
+    radial-gradient(ellipse 70% 55% at 15% 5%, rgba(186, 230, 253, 0.75), transparent 60%),
+    radial-gradient(ellipse 55% 50% at 85% 15%, rgba(224, 242, 254, 0.85), transparent 55%),
+    radial-gradient(ellipse 60% 45% at 50% 95%, rgba(203, 213, 225, 0.55), transparent 60%);
+}
+
+*:focus-visible {
+  outline: 2px solid var(--soc-accent-ice-strong);
+  outline-offset: 2px;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b1120;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
-  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: rgba(125, 211, 252, 0.45);
 }
 
 .soc-grid-bg {
-  background-size: 32px 32px;
-  background-image: 
-    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+html.light .soc-grid-bg {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.06) 1px, transparent 1px);
+}
+
+@layer components {
+  .soc-glass-panel {
+    background: var(--soc-surface-glass);
+    backdrop-filter: blur(20px) saturate(145%);
+    -webkit-backdrop-filter: blur(20px) saturate(145%);
+    border: 1px solid var(--soc-border-subtle);
+    box-shadow: var(--soc-shadow-card);
+  }
+
+  .soc-glass-card {
+    background: var(--soc-surface-glass);
+    backdrop-filter: blur(20px) saturate(145%);
+    -webkit-backdrop-filter: blur(20px) saturate(145%);
+    border: 1px solid var(--soc-border-subtle);
+    box-shadow: var(--soc-shadow-card);
+    transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  }
+
+  .soc-glass-card:hover {
+    background: var(--soc-surface-glass-hover);
+    border-color: var(--soc-border-strong);
+    box-shadow: var(--soc-shadow-glow);
+    transform: translateY(-1px);
+  }
+
+  .soc-input {
+    @apply w-full rounded-xl px-3 py-2 text-xs transition-colors;
+    background: var(--soc-surface-glass);
+    border: 1px solid var(--soc-border-subtle);
+    color: var(--foreground);
+  }
+
+  .soc-input:focus {
+    border-color: var(--soc-accent-ice-strong);
+    outline: none;
+  }
+
+  .soc-btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed;
+    background: linear-gradient(135deg, rgba(186, 230, 253, 0.95), rgba(125, 211, 252, 0.9));
+    color: #07090f;
+    box-shadow: 0 4px 16px -4px rgba(125, 211, 252, 0.35);
+  }
+
+  .soc-btn-primary:hover {
+    filter: brightness(1.06);
+  }
+
+  html.light .soc-btn-primary {
+    background: linear-gradient(135deg, #0284c7, #0ea5e9);
+    color: #ffffff;
+    box-shadow: 0 6px 18px -4px rgba(2, 132, 199, 0.35);
+  }
+
+  .soc-btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+    background: var(--soc-surface-glass);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--soc-border-subtle);
+    color: var(--foreground);
+  }
+
+  .soc-btn-secondary:hover {
+    background: var(--soc-surface-glass-hover);
+    border-color: var(--soc-border-strong);
+  }
+
+  .soc-btn-danger {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-red-500/15 border border-red-400/35 px-3.5 py-2 text-xs font-semibold text-red-200 transition-colors hover:bg-red-500/25 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+}
+
+/* Light-theme semantic text & surface adapters */
+html.light .text-slate-50,
+html.light .text-slate-100,
+html.light .text-slate-200 {
+  color: #0f172a !important;
+}
+
+html.light .text-slate-300 {
+  color: #334155 !important;
+}
+
+html.light .text-slate-400,
+html.light .text-slate-500 {
+  color: #64748b !important;
+}
+
+html.light .text-sky-200,
+html.light .text-sky-300,
+html.light .text-cyan-200,
+html.light .text-cyan-300,
+html.light .text-cyan-400 {
+  color: #0369a1 !important;
+}
+
+html.light .text-emerald-300,
+html.light .text-emerald-400 {
+  color: #047857 !important;
+}
+
+html.light .text-amber-200,
+html.light .text-amber-300,
+html.light .text-amber-400 {
+  color: #b45309 !important;
+}
+
+html.light .text-red-200,
+html.light .text-red-300,
+html.light .text-red-400 {
+  color: #b91c1c !important;
+}
+
+html.light .bg-\[\#07090f\],
+html.light .bg-\[\#040812\] {
+  background-color: transparent !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

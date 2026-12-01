@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { AppShell } from "../../components/layout/AppShell";
+import { SecurityGovernanceTabs } from "../../components/admin/SecurityGovernanceTabs";
 import { fetchApi } from "../../lib/api";
 import { formatLocalDateTime } from "../../lib/date";
 import {
@@ -21,7 +22,7 @@ import {
 } from "lucide-react";
 
 export default function AdminPage() {
-  const [activeTab, setActiveTab] = useState<"overview" | "users" | "integrations" | "audit">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "users" | "integrations" | "audit" | "security" | "privacy">("overview");
   const [health, setHealth] = useState<any>(null);
   const [quota, setQuota] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
@@ -73,7 +74,7 @@ export default function AdminPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-              <Settings className="w-5 h-5 text-cyan-400" />
+              <Settings className="w-5 h-5 text-sky-300" />
               Platform Administration &amp; Governance
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -82,19 +83,19 @@ export default function AdminPage() {
           </div>
           <button
             onClick={loadData}
-            className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400"
+            className="p-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-300 hover:text-sky-300"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-800 text-xs font-semibold gap-6">
+        <div className="flex border-b border-white/[0.08] text-xs font-semibold gap-6">
           <button
             onClick={() => setActiveTab("overview")}
             className={`pb-3 border-b-2 flex items-center gap-2 transition-colors ${
               activeTab === "overview"
-                ? "border-cyan-400 text-cyan-400"
+                ? "border-cyan-400 text-sky-300"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -105,7 +106,7 @@ export default function AdminPage() {
             onClick={() => setActiveTab("users")}
             className={`pb-3 border-b-2 flex items-center gap-2 transition-colors ${
               activeTab === "users"
-                ? "border-cyan-400 text-cyan-400"
+                ? "border-cyan-400 text-sky-300"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -116,7 +117,7 @@ export default function AdminPage() {
             onClick={() => setActiveTab("integrations")}
             className={`pb-3 border-b-2 flex items-center gap-2 transition-colors ${
               activeTab === "integrations"
-                ? "border-cyan-400 text-cyan-400"
+                ? "border-cyan-400 text-sky-300"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -127,12 +128,34 @@ export default function AdminPage() {
             onClick={() => setActiveTab("audit")}
             className={`pb-3 border-b-2 flex items-center gap-2 transition-colors ${
               activeTab === "audit"
-                ? "border-cyan-400 text-cyan-400"
+                ? "border-cyan-400 text-sky-300"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
             <FileText className="w-4 h-4" />
             <span>Audit Trail ({auditLogs.length})</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("security")}
+            className={`pb-3 border-b-2 flex items-center gap-2 transition-colors ${
+              activeTab === "security"
+                ? "border-cyan-400 text-sky-300"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <Lock className="w-4 h-4" />
+            <span>Security, MFA &amp; Vault</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("privacy")}
+            className={`pb-3 border-b-2 flex items-center gap-2 transition-colors ${
+              activeTab === "privacy"
+                ? "border-cyan-400 text-sky-300"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <Shield className="w-4 h-4" />
+            <span>Privacy &amp; Retention</span>
           </button>
         </div>
 
@@ -140,9 +163,9 @@ export default function AdminPage() {
         {activeTab === "overview" && (
           <div className="space-y-6">
             {/* Free-Tier AI Quota & Governance Card */}
-            <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 space-y-4">
+            <div className="p-5 rounded-2xl soc-glass-panel space-y-4">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-cyan-400">
+                <div className="flex items-center gap-2 text-sky-300">
                   <Sparkles className="w-5 h-5" />
                   <h2 className="text-sm font-bold text-slate-100">Free-Tier AI Quota &amp; Governance</h2>
                 </div>
@@ -160,21 +183,21 @@ export default function AdminPage() {
                 Sentinel SOC is hardcoded to use genuinely free-tier endpoints only. The platform will never trigger paid upgrades, charge credit cards, or auto-switch to commercial models.
               </p>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 text-xs">
-                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800/80">
+                <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]/80">
                   <div className="text-slate-400 text-[11px]">Configured Provider</div>
                   <div className="font-semibold text-slate-200 mt-1 capitalize">{quota?.provider || "None"}</div>
                 </div>
-                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800/80">
+                <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]/80">
                   <div className="text-slate-400 text-[11px]">Active Model</div>
                   <div className="font-semibold text-slate-200 mt-1 font-mono text-[11px]">{quota?.model || "Local Heuristics"}</div>
                 </div>
-                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800/80">
+                <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]/80">
                   <div className="text-slate-400 text-[11px]">Today&apos;s Requests</div>
                   <div className="font-semibold text-slate-200 mt-1">
                     {quota?.requests_today ?? 0} / {quota?.daily_request_limit ?? 1500}
                   </div>
                 </div>
-                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800/80">
+                <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]/80">
                   <div className="text-slate-400 text-[11px]">Est. Tokens Used</div>
                   <div className="font-semibold text-slate-200 mt-1">{quota?.estimated_tokens_today ?? 0}</div>
                 </div>
@@ -183,10 +206,10 @@ export default function AdminPage() {
 
             {/* System Service Health Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 space-y-2">
+              <div className="p-4 rounded-2xl soc-glass-panel space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                    <Database className="w-4 h-4 text-cyan-400" /> Database Engine
+                    <Database className="w-4 h-4 text-sky-300" /> Database Engine
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800">
                     {health?.database?.status || "HEALTHY"}
@@ -195,19 +218,19 @@ export default function AdminPage() {
                 <div className="text-xs text-slate-400">Dialect: <span className="font-mono text-slate-300">{health?.database?.dialect || "sqlite"}</span></div>
               </div>
 
-              <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 space-y-2">
+              <div className="p-4 rounded-2xl soc-glass-panel space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                     <Activity className="w-4 h-4 text-purple-400" /> Cache Layer
                   </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-950 text-cyan-400 border border-cyan-800">
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-950 text-sky-300 border border-cyan-800">
                     {health?.redis?.status || "LOCAL_FALLBACK"}
                   </span>
                 </div>
                 <div className="text-xs text-slate-400">In-memory fallback queue operational</div>
               </div>
 
-              <div className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 space-y-2">
+              <div className="p-4 rounded-2xl soc-glass-panel space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                     <Lock className="w-4 h-4 text-amber-400" /> Multi-Tenant Boundary
@@ -224,7 +247,7 @@ export default function AdminPage() {
 
         {/* Tab 2: Users & Roles */}
         {activeTab === "users" && (
-          <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 space-y-4">
+          <div className="p-5 rounded-2xl soc-glass-panel space-y-4">
             <div>
               <h2 className="text-sm font-bold text-slate-100">Team Members &amp; RBAC Access Controls</h2>
               <p className="text-xs text-slate-400">Manage tenant user privileges across SOC operator roles</p>
@@ -232,7 +255,7 @@ export default function AdminPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-800 text-slate-400 text-[11px] uppercase tracking-wider">
+                  <tr className="border-b border-white/[0.08] text-slate-400 text-[11px] uppercase tracking-wider">
                     <th className="py-2.5 px-3">User</th>
                     <th className="py-2.5 px-3">Email Address</th>
                     <th className="py-2.5 px-3">Current Role</th>
@@ -240,13 +263,13 @@ export default function AdminPage() {
                     <th className="py-2.5 px-3">Role Assignment</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className="divide-y divide-white/[0.06]">
                   {users.map((u) => (
                     <tr key={u.user_id} className="hover:bg-slate-900/30">
                       <td className="py-3 px-3 font-semibold text-slate-200">{u.full_name}</td>
                       <td className="py-3 px-3 font-mono text-slate-300">{u.email}</td>
                       <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-950 text-cyan-300 border border-cyan-800">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-950 text-sky-300 border border-cyan-800">
                           {u.role}
                         </span>
                       </td>
@@ -259,8 +282,11 @@ export default function AdminPage() {
                         <select
                           value={u.role}
                           onChange={(e) => handleRoleChange(u.user_id, e.target.value)}
-                          className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200 text-xs focus:outline-none focus:border-cyan-500"
+                          className="px-2 py-1 rounded bg-white/[0.04] border border-white/10 text-slate-200 text-xs focus:outline-none focus:border-sky-300/60"
                         >
+                          <option value="Owner">Owner</option>
+                          <option value="Admin">Admin</option>
+                          <option value="Analyst">Analyst</option>
                           <option value="Organization Owner">Organization Owner</option>
                           <option value="Organization Administrator">Organization Administrator</option>
                           <option value="Security Analyst">Security Analyst</option>
@@ -279,7 +305,7 @@ export default function AdminPage() {
         {activeTab === "integrations" && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {integrations.map((item) => (
-              <div key={item.id} className="p-4 rounded-xl bg-[#0F172A] border border-slate-800 space-y-3">
+              <div key={item.id} className="p-4 rounded-2xl soc-glass-panel space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-sm text-slate-100">{item.name}</span>
                   <span
@@ -304,7 +330,7 @@ export default function AdminPage() {
 
         {/* Tab 4: Audit Trail */}
         {activeTab === "audit" && (
-          <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 space-y-4">
+          <div className="p-5 rounded-2xl soc-glass-panel space-y-4">
             <div>
               <h2 className="text-sm font-bold text-slate-100">Immutable Audit Trail</h2>
               <p className="text-xs text-slate-400">Cryptographically ordered log of all operator actions and policy mutations</p>
@@ -312,10 +338,10 @@ export default function AdminPage() {
             <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
               {auditLogs.length > 0 ? (
                 auditLogs.map((log) => (
-                  <div key={log.id} className="p-3 rounded-lg bg-slate-950 border border-slate-800/80 text-xs flex items-start justify-between gap-4">
+                  <div key={log.id} className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.08]/80 text-xs flex items-start justify-between gap-4">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="px-1.5 py-0.2 rounded font-mono text-[10px] font-bold bg-cyan-950 text-cyan-300 border border-cyan-800/60">
+                        <span className="px-1.5 py-0.2 rounded font-mono text-[10px] font-bold bg-cyan-950 text-sky-300 border border-cyan-800/60">
                           {log.action}
                         </span>
                         <span className="text-slate-400 text-[11px]">{log.user_email || "System"}</span>
@@ -332,6 +358,10 @@ export default function AdminPage() {
               )}
             </div>
           </div>
+        )}
+
+        {(activeTab === "security" || activeTab === "privacy") && (
+          <SecurityGovernanceTabs activeTab={activeTab} />
         )}
       </div>
     </AppShell>

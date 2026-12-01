@@ -1,8 +1,33 @@
 from backend.app.database import Base
-from backend.app.models.auth import User, Organization, OrganizationMembership, UserSession, AuditLog
+from backend.app.models.auth import (
+    User,
+    Organization,
+    OrganizationMembership,
+    UserSession,
+    AuditLog,
+    OrganizationInvite,
+    PasswordResetToken,
+    LoginAttempt,
+    MFAAttempt,
+    EncryptedSecret,
+)
 from backend.app.models.assets import Asset, Sensor, SensorHeartbeat
-from backend.app.models.network import Network, NetworkDevice, IPAddress, IPObservation, IPReputation
-from backend.app.models.events import SecurityEvent, ThreatIndicator
+from backend.app.models.findings import HostPostureSnapshot, Finding
+from backend.app.models.network import (
+    Network,
+    NetworkDevice,
+    NetworkIntegration,
+    NetworkTopologyLink,
+    IPAddress,
+    IPObservation,
+    IPReputation,
+    ScanConsent,
+    NetworkScanRun,
+    DeviceConnectionHistory,
+    SensorInternetContext,
+)
+from backend.app.models.events import SecurityEvent, ThreatIndicator, ThreatIntelFeedRun
+from backend.app.models.outbox import OutboxJob
 from backend.app.models.detections import DetectionRule, DetectionResult
 from backend.app.models.incidents import Incident, IncidentEvent, IncidentComment
 from backend.app.models.notifications import Notification, NotificationPreference
@@ -17,6 +42,14 @@ from backend.app.models.ai import (
 )
 from backend.app.models.response import ResponsePlaybook, ResponseExecution, SensorCommand
 from backend.app.models.aws import AWSAccount, AWSFinding
+from backend.app.models.vulnerabilities import (
+    VulnerabilitySourceMetadata,
+    VulnerabilityRecord,
+    InstalledSoftwareItem,
+    VulnerabilityScanRun,
+    VulnerabilityFinding,
+    VulnerabilityFindingHistory,
+)
 
 __all__ = [
     "Base",
@@ -28,12 +61,21 @@ __all__ = [
     "Asset",
     "Sensor",
     "SensorHeartbeat",
+    "HostPostureSnapshot",
+    "Finding",
     "Network",
     "NetworkDevice",
+    "NetworkIntegration",
+    "NetworkTopologyLink",
+    "ScanConsent",
+    "NetworkScanRun",
+    "DeviceConnectionHistory",
+    "SensorInternetContext",
     "IPAddress",
     "IPObservation",
     "IPReputation",
     "SecurityEvent",
+    "OutboxJob",
     "ThreatIndicator",
     "DetectionRule",
     "DetectionResult",
@@ -54,4 +96,10 @@ __all__ = [
     "SensorCommand",
     "AWSAccount",
     "AWSFinding",
+    "VulnerabilitySourceMetadata",
+    "VulnerabilityRecord",
+    "InstalledSoftwareItem",
+    "VulnerabilityScanRun",
+    "VulnerabilityFinding",
+    "VulnerabilityFindingHistory",
 ]

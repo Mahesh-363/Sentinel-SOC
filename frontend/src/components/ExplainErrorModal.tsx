@@ -51,11 +51,20 @@ export function ExplainErrorModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="relative w-full max-w-2xl rounded-xl border border-slate-800 bg-[#0B1120] p-6 shadow-2xl text-slate-200">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Sentinel AI Error Diagnostics"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-2xl rounded-2xl soc-glass-panel p-6 shadow-2xl text-slate-200"
+      >
+        <div className="flex items-center justify-between pb-4 border-b border-white/[0.08]">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-cyan-950/60 border border-cyan-800/40 text-cyan-400">
+            <div className="p-2 rounded-lg bg-sky-400/10 border border-sky-300/25 text-sky-300">
               <HelpCircle className="w-5 h-5" />
             </div>
             <div>
@@ -65,7 +74,7 @@ export function ExplainErrorModal({
           </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-200 text-sm px-2 py-1 rounded bg-slate-900 border border-slate-800"
+            className="text-slate-400 hover:text-slate-200 text-sm px-2 py-1 rounded bg-white/[0.04] border border-white/[0.09]"
           >
             ✕
           </button>
@@ -84,8 +93,8 @@ export function ExplainErrorModal({
 
           {!result ? (
             <div>
-              <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 text-xs text-slate-300 space-y-2">
-                <div className="flex items-center gap-2 text-cyan-400 font-medium">
+              <div className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.08] text-xs text-slate-300 space-y-2">
+                <div className="flex items-center gap-2 text-sky-300 font-medium">
                   <Shield className="w-4 h-4" />
                   Diagnostic Privacy &amp; Sanitization Guarantee
                 </div>
@@ -133,7 +142,7 @@ export function ExplainErrorModal({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="max-h-80 overflow-y-auto p-4 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-200 leading-relaxed whitespace-pre-wrap font-sans">
+              <div className="max-h-80 overflow-y-auto p-4 rounded-lg bg-white/[0.03] border border-white/[0.08] text-sm text-slate-200 leading-relaxed whitespace-pre-wrap font-sans">
                 {result.explanation}
               </div>
 
@@ -142,7 +151,7 @@ export function ExplainErrorModal({
                   <span className="font-semibold text-slate-300">Approved Documentation Referenced:</span>
                   <div className="flex flex-wrap gap-2 mt-1">
                     {result.citations.map((c: any, idx: number) => (
-                      <span key={idx} className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-cyan-400 font-mono text-[11px]">
+                      <span key={idx} className="px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.09] text-sky-300 font-mono text-[11px]">
                         {c.document} ({c.section})
                       </span>
                     ))}

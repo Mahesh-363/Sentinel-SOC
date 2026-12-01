@@ -1,14 +1,17 @@
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from backend.app.database import get_db
 from backend.app.config import settings
+from backend.app.core.audit import get_client_ip, record_audit_log
+from backend.app.core.auth_service import revoke_all_user_sessions
 from backend.app.core.datetime_utils import serialize_utc_datetime
-from backend.app.core.dependencies import get_current_org, get_current_user, require_role
+from backend.app.core.dependencies import get_current_org, get_current_user, require_role, normalize_role
+from backend.app.core.mfa_service import clear_pending_mfa
 from backend.app.core.ai.provider import get_ai_provider
 from backend.app.models.auth import Organization, User, AuditLog, OrganizationMembership
 from backend.app.schemas.auth import AuditLogOut
@@ -24,6 +27,11 @@ class RoleUpdateRequest(BaseModel):
 class RetentionPolicyUpdate(BaseModel):
     event_retention_days: int = 90
     incident_retention_days: int = 365
+
+
+class AdminMfaResetRequest(BaseModel):
+    confirm_email: str
+    reason: str = Field(..., min_length=5, max_length=255)
 
 @router.get("/system-health", dependencies=[Depends(require_role(["Platform Administrator", "Organization Owner", "Organization Administrator"]))])
 def get_system_health(db: Session = Depends(get_db)):
@@ -100,12 +108,14 @@ def list_organization_users(
                 "email": u.email,
                 "full_name": u.full_name,
                 "role": m.role,
+                "canonical_role": normalize_role(m.role),
+                "mfa_enabled": bool(u.mfa_enabled),
                 "is_active": u.is_active,
                 "joined_at": serialize_utc_datetime(m.created_at)
             })
     return result
 
-@router.patch("/users/{user_id}/role", dependencies=[Depends(require_role(["Platform Administrator", "Organization Owner"]))])
+@router.patch("/users/{user_id}/role", dependencies=[Depends(require_role(["Platform Administrator", "Owner"]))])
 def update_user_role(
     user_id: str,
     payload: RoleUpdateRequest,
@@ -113,7 +123,15 @@ def update_user_role(
     org: Organization = Depends(get_current_org),
     db: Session = Depends(get_db)
 ):
-    valid_roles = ["Organization Owner", "Organization Administrator", "Security Analyst", "Viewer"]
+    valid_roles = [
+        "Owner",
+        "Admin",
+        "Analyst",
+        "Viewer",
+        "Organization Owner",
+        "Organization Administrator",
+        "Security Analyst",
+    ]
     if payload.role not in valid_roles:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid role. Must be one of {valid_roles}")
 
@@ -198,14 +216,21 @@ def get_integrations_status(db: Session = Depends(get_db)):
         ]
     }
 
-@router.get("/retention", dependencies=[Depends(require_role(["Platform Administrator", "Organization Owner", "Organization Administrator"]))])
+@router.get("/retention", dependencies=[Depends(require_role(["Platform Administrator", "Owner", "Admin"]))])
 def get_retention_policy(org: Organization = Depends(get_current_org), db: Session = Depends(get_db)):
-    total_events = db.query(SecurityEvent).filter(SecurityEvent.organization_id == org.id).count()
-    oldest_event = db.query(SecurityEvent.timestamp).filter(SecurityEvent.organization_id == org.id).order_by(SecurityEvent.timestamp.asc()).first()
+    total_events = db.query(SecurityEvent).filter(
+        SecurityEvent.organization_id == org.id,
+        SecurityEvent.is_demo == org.demo_mode_enabled,
+    ).count()
+    oldest_event = db.query(SecurityEvent.timestamp).filter(
+        SecurityEvent.organization_id == org.id,
+        SecurityEvent.is_demo == org.demo_mode_enabled,
+    ).order_by(SecurityEvent.timestamp.asc()).first()
     
     return {
-        "event_retention_days": 90,
-        "incident_retention_days": 365,
+        "event_retention_days": org.retention_days_events,
+        "incident_retention_days": org.retention_days_audit,
+        "notification_retention_days": org.retention_days_notifications,
         "total_events_stored": total_events,
         "oldest_event_timestamp": serialize_utc_datetime(oldest_event[0]) if oldest_event else None,
         "compliance_standard": "SOC2 / ISO 27001 Log Preservation Policy"
@@ -245,3 +270,57 @@ def list_audit_logs(
     return db.query(AuditLog).filter(
         AuditLog.organization_id == org.id
     ).order_by(AuditLog.created_at.desc()).limit(limit).all()
+
+
+@router.post(
+    "/users/{user_id}/reset-mfa",
+    dependencies=[Depends(require_role(["Platform Administrator", "Owner", "Admin"]))],
+)
+def admin_recovery_reset_mfa(
+    user_id: str,
+    payload: AdminMfaResetRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    org: Organization = Depends(get_current_org),
+    db: Session = Depends(get_db),
+):
+    """Explicit admin recovery reset when a user loses TOTP device or encryption key access."""
+    membership = db.query(OrganizationMembership).filter(
+        OrganizationMembership.organization_id == org.id,
+        OrganizationMembership.user_id == user_id,
+    ).first()
+    if not membership and not current_user.is_platform_admin:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found in this organization")
+
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if target_user.email.lower() != payload.confirm_email.strip().lower():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Confirmation email does not match target user")
+
+    target_user.mfa_enabled = False
+    target_user.mfa_secret = None
+    clear_pending_mfa(target_user)
+    target_user.mfa_last_used_step = None
+    target_user.mfa_backup_codes_hash = None
+    target_user.updated_at = datetime.utcnow()
+    revoke_all_user_sessions(db, target_user.id)
+
+    record_audit_log(
+        db,
+        action="ADMIN_MFA_RECOVERY_RESET",
+        organization_id=org.id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        target_type="User",
+        target_id=target_user.id,
+        details=f"Admin MFA recovery reset for {target_user.email}. Reason: {payload.reason.strip()}",
+        ip_address=get_client_ip(request),
+        commit=True,
+    )
+    return {
+        "status": "success",
+        "user_id": target_user.id,
+        "mfa_enabled": False,
+        "message": "User MFA cleared and active sessions revoked. User may now sign in with password and re-enroll TOTP.",
+    }

@@ -11,8 +11,10 @@ class SensorConfig:
             "collection": {
                 "heartbeat_interval_seconds": 30,
                 "telemetry_interval_seconds": 60,
+                "posture_interval_seconds": 300,
                 "enable_device_discovery": True,
                 "enable_security_logs": True,
+                "enable_posture_checks": True,
                 "enable_connection_monitoring": True,
                 "max_connections_sample": 50
             },
@@ -24,15 +26,26 @@ class SensorConfig:
     def _resolve_config_path(self, path: str) -> str:
         if os.path.isabs(path) and os.path.exists(path):
             return path
+        user_home = os.environ.get("SENTINEL_SENSOR_HOME") or os.path.join(
+            os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+            "SentinelSensor",
+        )
+        user_candidate = os.path.join(user_home, path)
+        # When no custom path is requested, prefer the installed user config over any stale CWD file.
+        if path == "config.yaml" and os.path.exists(user_candidate):
+            return user_candidate
         # 1. Current working directory
         if os.path.exists(path):
             return os.path.abspath(path)
-        # 2. Sensor module directory
+        # 2. User-level install directory (%LOCALAPPDATA%\SentinelSensor or SENTINEL_SENSOR_HOME)
+        if os.path.exists(user_candidate):
+            return user_candidate
+        # 3. Sensor module directory
         sensor_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         sensor_candidate = os.path.join(sensor_dir, path)
         if os.path.exists(sensor_candidate):
             return sensor_candidate
-        # 3. Project root directory
+        # 4. Project root directory
         root_dir = os.path.dirname(sensor_dir)
         root_candidate = os.path.join(root_dir, path)
         if os.path.exists(root_candidate):

@@ -3,14 +3,17 @@ import csv
 import io
 from datetime import datetime
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.core.datetime_utils import serialize_utc_datetime
 from backend.app.core.dependencies import get_current_org, get_current_user, require_role
-from backend.app.models.auth import Organization, User
-from backend.app.models.incidents import Incident, IncidentEvent, IncidentComment, IncidentTimelineEntry
+from backend.app.core.evidence_storage import store_evidence_bytes, verify_evidence_hash
+from backend.app.core.pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, set_pagination_headers
+from backend.app.models.auth import Organization, User, AuditLog
+from backend.app.models.incidents import Incident, IncidentEvent, IncidentComment, IncidentTimelineEntry, IncidentEvidence
 from backend.app.schemas.incidents import (
     IncidentCreate,
     IncidentUpdate,
@@ -25,21 +28,33 @@ router = APIRouter(prefix="/incidents", tags=["Incident Management"])
 
 @router.get("", response_model=List[IncidentOut])
 def list_incidents(
+    response: Response,
     status: Optional[str] = None,
     severity: Optional[str] = None,
     is_simulated: Optional[bool] = None,
-    limit: int = 100,
+    limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    offset: int = Query(default=0, ge=0),
     org: Organization = Depends(get_current_org),
     db: Session = Depends(get_db)
 ):
-    query = db.query(Incident).filter(Incident.organization_id == org.id)
+    query = db.query(Incident).filter(
+        Incident.organization_id == org.id,
+        Incident.is_demo == org.demo_mode_enabled,
+    )
     if status:
         query = query.filter(Incident.status == status)
     if severity:
         query = query.filter(Incident.severity == severity)
     if is_simulated is not None:
         query = query.filter(Incident.is_simulated == is_simulated)
-    return query.order_by(Incident.created_at.desc()).limit(limit).all()
+    total = query.count()
+    set_pagination_headers(response, total=total, limit=limit, offset=offset)
+    return (
+        query.order_by(Incident.created_at.desc(), Incident.id.asc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
 
 @router.post("", response_model=IncidentOut, dependencies=[Depends(require_role(["Organization Owner", "Organization Administrator", "Security Analyst"]))])
 def create_incident(
@@ -59,6 +74,7 @@ def create_incident(
         related_asset_ids_json=json.dumps(payload.related_asset_ids or []),
         related_ip_addresses_json=json.dumps(payload.related_ip_addresses or []),
         is_simulated=bool(payload.is_simulated) if payload.is_simulated is not None else False,
+        is_demo=org.demo_mode_enabled,
         created_at=now,
         updated_at=now
     )
@@ -89,11 +105,18 @@ def get_incident(
 ):
     inc = db.query(Incident).filter(
         Incident.id == incident_id,
-        Incident.organization_id == org.id
+        Incident.organization_id == org.id,
+        Incident.is_demo == org.demo_mode_enabled,
     ).first()
     if not inc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
     return inc
+
+_VALID_INCIDENT_STATUSES = {
+    "New", "Acknowledged", "Investigating", "Contained", "Resolved", "Closed",
+    "NEW", "TRIAGED", "INVESTIGATING", "CONTAINMENT", "ERADICATION", "RECOVERY", "RESOLVED", "CLOSED",
+}
+
 
 @router.patch("/{incident_id}", response_model=IncidentOut, dependencies=[Depends(require_role(["Organization Owner", "Organization Administrator", "Security Analyst"]))])
 def update_incident(
@@ -105,10 +128,14 @@ def update_incident(
 ):
     inc = db.query(Incident).filter(
         Incident.id == incident_id,
-        Incident.organization_id == org.id
+        Incident.organization_id == org.id,
+        Incident.is_demo == org.demo_mode_enabled,
     ).first()
     if not inc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+
+    if payload.status is not None and payload.status not in _VALID_INCIDENT_STATUSES:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid incident status '{payload.status}'")
         
     old_status = inc.status
     now = datetime.utcnow()
@@ -207,7 +234,7 @@ def add_timeline_entry(
     db.refresh(entry)
     return entry
 
-@router.post("/{incident_id}/comments", response_model=IncidentCommentOut)
+@router.post("/{incident_id}/comments", response_model=IncidentCommentOut, dependencies=[Depends(require_role(["Owner", "Admin", "Analyst"]))])
 def add_incident_comment(
     incident_id: str,
     payload: IncidentCommentIn,
@@ -293,3 +320,147 @@ def export_incident_timeline_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={filename}"}
     )
+
+
+class EvidenceCreateRequest(BaseModel):
+    title: str
+    evidence_source: str = "analyst_collection"
+    filename: str = "artifact.txt"
+    content_text: str
+    preservation_status: str = "PRESERVED"
+
+
+@router.post("/{incident_id}/evidence", dependencies=[Depends(require_role(["Organization Owner", "Organization Administrator", "Security Analyst"]))])
+def attach_incident_evidence(
+    incident_id: str,
+    payload: EvidenceCreateRequest,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_current_org),
+    db: Session = Depends(get_db),
+):
+    inc = db.query(Incident).filter(
+        Incident.id == incident_id,
+        Incident.organization_id == org.id,
+        Incident.is_demo == org.demo_mode_enabled,
+    ).first()
+    if not inc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+
+    try:
+        rel_path, digest, byte_size = store_evidence_bytes(
+            org.id, inc.id, payload.filename, payload.content_text.encode("utf-8")
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    now = datetime.utcnow()
+    ev = IncidentEvidence(
+        organization_id=org.id,
+        is_demo=org.demo_mode_enabled,
+        incident_id=inc.id,
+        title=payload.title[:255],
+        evidence_source=payload.evidence_source[:128],
+        storage_path=rel_path,
+        sha256_hash=digest,
+        file_size=byte_size,
+        preservation_status=payload.preservation_status if payload.preservation_status in ("PRESERVED", "LEGAL_HOLD") else "PRESERVED",
+        collector_user_id=user.id,
+        collector_email=user.email,
+        collected_at=now,
+    )
+    db.add(ev)
+    db.add(IncidentTimelineEntry(
+        incident_id=inc.id,
+        organization_id=org.id,
+        entry_type="EVIDENCE_ATTACHED",
+        title=f"Evidence Attached: {payload.title[:100]}",
+        description=f"SHA-256: {digest} ({byte_size} bytes)",
+        actor_type="ANALYST",
+        actor_name=user.full_name,
+        timestamp=now,
+    ))
+    db.add(AuditLog(
+        organization_id=org.id,
+        user_id=user.id,
+        user_email=user.email,
+        action="INCIDENT_EVIDENCE_ATTACHED",
+        target_type="Incident",
+        target_id=inc.id,
+        details=f"Attached evidence '{payload.title}' sha256={digest}",
+    ))
+    db.commit()
+    db.refresh(ev)
+    return {
+        "id": ev.id,
+        "incident_id": ev.incident_id,
+        "title": ev.title,
+        "evidence_source": ev.evidence_source,
+        "sha256_hash": ev.sha256_hash,
+        "file_size": ev.file_size,
+        "preservation_status": ev.preservation_status,
+        "collector_email": ev.collector_email,
+        "collected_at": serialize_utc_datetime(ev.collected_at),
+    }
+
+
+@router.get("/{incident_id}/evidence")
+def list_incident_evidence(
+    incident_id: str,
+    org: Organization = Depends(get_current_org),
+    db: Session = Depends(get_db),
+):
+    inc = db.query(Incident).filter(
+        Incident.id == incident_id,
+        Incident.organization_id == org.id,
+        Incident.is_demo == org.demo_mode_enabled,
+    ).first()
+    if not inc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
+    rows = (
+        db.query(IncidentEvidence)
+        .filter(
+            IncidentEvidence.incident_id == inc.id,
+            IncidentEvidence.organization_id == org.id,
+            IncidentEvidence.is_demo == org.demo_mode_enabled,
+        )
+        .order_by(IncidentEvidence.collected_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "incident_id": r.incident_id,
+            "title": r.title,
+            "evidence_source": r.evidence_source,
+            "sha256_hash": r.sha256_hash,
+            "file_size": r.file_size,
+            "preservation_status": r.preservation_status,
+            "collector_email": r.collector_email,
+            "collected_at": serialize_utc_datetime(r.collected_at),
+        }
+        for r in rows
+    ]
+
+
+@router.get("/{incident_id}/evidence/{evidence_id}/verify")
+def verify_incident_evidence(
+    incident_id: str,
+    evidence_id: str,
+    org: Organization = Depends(get_current_org),
+    db: Session = Depends(get_db),
+):
+    ev = db.query(IncidentEvidence).filter(
+        IncidentEvidence.id == evidence_id,
+        IncidentEvidence.incident_id == incident_id,
+        IncidentEvidence.organization_id == org.id,
+        IncidentEvidence.is_demo == org.demo_mode_enabled,
+    ).first()
+    if not ev:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence record not found")
+    ok, actual_hash = verify_evidence_hash(ev.storage_path, ev.sha256_hash)
+    return {
+        "evidence_id": ev.id,
+        "integrity_valid": ok,
+        "expected_sha256": ev.sha256_hash,
+        "actual_sha256": actual_hash,
+    }

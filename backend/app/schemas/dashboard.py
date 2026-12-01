@@ -18,8 +18,9 @@ class DashboardStatsOut(BaseModel):
     genuine_incidents_count: int = 0
     
     # Asset Fleet Risk Metrics
-    fleet_average_risk_score: int = 15
+    fleet_average_risk_score: Optional[int] = 0
     high_risk_assets_count: int = 0
+    is_demo: bool = False
     
     # Trends & Distributions
     severity_distribution: Dict[str, int]

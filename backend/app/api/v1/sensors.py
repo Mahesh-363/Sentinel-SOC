@@ -7,29 +7,50 @@ from sqlalchemy.orm import Session
 from backend.app.database import get_db
 from backend.app.config import settings
 from backend.app.core.datetime_utils import serialize_utc_datetime
+from backend.app.core.audit import get_client_ip, record_audit_log
 from backend.app.core.security import generate_enrollment_token, generate_sensor_api_key, hash_token
-from backend.app.core.dependencies import get_current_org, require_role, get_sensor_by_key
+from backend.app.core.dependencies import get_current_org, get_current_user, require_role, get_sensor_by_key
 from backend.app.core.detection_engine import run_detection_pipeline_for_event
 from backend.app.core.ip_utils import classify_ip
-from backend.app.models.auth import Organization
+from backend.app.core.sensor_control import issue_sensor_control_grant, reconcile_sensor_monitoring_status
+from backend.app.core.posture_service import (
+    DEFAULT_SCAN_SCOPE,
+    DEFAULT_SENSOR_PERMISSIONS,
+    resolve_sensor_permissions,
+    resolve_sensor_scan_scope,
+)
+from backend.app.models.auth import Organization, User
 from backend.app.models.assets import Asset, Sensor, SensorHeartbeat
 from backend.app.models.events import SecurityEvent
 from backend.app.models.network import NetworkDevice, IPObservation
 from backend.app.schemas.assets import (
+    SensorControlGrantRequest,
     SensorGenerateTokenRequest,
     SensorEnrollRequest,
     SensorEnrollResponse,
     SensorHeartbeatIn,
+    SensorMonitoringStateIn,
     SensorOut
 )
-from backend.app.schemas.telemetry import TelemetryBatchIn, CommandAcknowledgeIn
+from backend.app.schemas.telemetry import TelemetryBatchIn, CommandAcknowledgeIn, NetworkScanResultIn
+from backend.app.core.network_inventory_service import (
+    ingest_network_scan_findings,
+    record_internet_context,
+    upsert_discovered_devices,
+)
+from backend.app.core.network_security import (
+    clamp_rate_limit,
+    validate_authorized_private_cidr,
+    validate_target_in_consented_scope,
+)
+from backend.app.models.network import NetworkScanRun, ScanConsent
 
 router = APIRouter(prefix="/sensors", tags=["Sensors"])
 
 def compute_sensor_status(sensor: Sensor, now: Optional[datetime] = None) -> str:
     """
     Computes real-time sensor status based on enrollment, revocation,
-    and heartbeat freshness within settings.SENSOR_HEARTBEAT_TIMEOUT_SECONDS.
+    and heartbeat freshness across Online, Stale, and Offline states.
     """
     if sensor.status == "Revoked":
         return "Revoked"
@@ -42,8 +63,10 @@ def compute_sensor_status(sensor: Sensor, now: Optional[datetime] = None) -> str
 
     current_time = now or datetime.utcnow()
     elapsed = (current_time - sensor.last_heartbeat).total_seconds()
-    if elapsed > settings.SENSOR_HEARTBEAT_TIMEOUT_SECONDS:
+    if elapsed > settings.SENSOR_OFFLINE_AFTER_SECONDS:
         return "Offline"
+    if elapsed > settings.SENSOR_HEARTBEAT_TIMEOUT_SECONDS:
+        return "Stale"
     return "Online"
 
 # --- ADMIN / ANALYST ENDPOINTS ---
@@ -56,13 +79,23 @@ def list_sensors(
     db: Session = Depends(get_db)
 ):
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    sensors = db.query(Sensor).filter(Sensor.organization_id == org.id).order_by(Sensor.created_at.desc()).all()
+    sensors = (
+        db.query(Sensor)
+        .filter(
+            Sensor.organization_id == org.id,
+            Sensor.is_demo == org.demo_mode_enabled,
+        )
+        .order_by(Sensor.created_at.desc())
+        .all()
+    )
     now = datetime.utcnow()
     updated = False
     for s in sensors:
         computed = compute_sensor_status(s, now)
         if s.status != computed:
             s.status = computed
+            updated = True
+        if reconcile_sensor_monitoring_status(s, compute_sensor_status, now):
             updated = True
     if updated:
         db.commit()
@@ -71,15 +104,28 @@ def list_sensors(
         sensors = [s for s in sensors if s.status == status]
     return sensors
 
-@router.post("/generate-token", response_model=SensorOut, dependencies=[Depends(require_role(["Organization Owner", "Organization Administrator"]))])
+@router.post("/generate-token", response_model=SensorOut, dependencies=[Depends(require_role(["Owner", "Admin"]))])
 def generate_token(
     payload: SensorGenerateTokenRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
     org: Organization = Depends(get_current_org),
     db: Session = Depends(get_db)
 ):
     clean_name = payload.name.strip()
     token = generate_enrollment_token()
-    expires_at = datetime.utcnow() + timedelta(hours=settings.SENSOR_TOKEN_EXPIRY_HOURS)
+    if payload.ttl_minutes is not None:
+        clamped_mins = max(5, min(10080, payload.ttl_minutes))
+        expires_at = datetime.utcnow() + timedelta(minutes=clamped_mins)
+    else:
+        expires_at = datetime.utcnow() + timedelta(hours=settings.SENSOR_TOKEN_EXPIRY_HOURS)
+
+    perms = dict(DEFAULT_SENSOR_PERMISSIONS)
+    if payload.permissions:
+        perms.update(payload.permissions)
+    scope = dict(DEFAULT_SCAN_SCOPE)
+    if payload.scan_scope:
+        scope.update(payload.scan_scope)
 
     # Prevent duplicate pending sensors: if an un-enrolled sensor with the same name exists, refresh it
     existing_pending = db.query(Sensor).filter(
@@ -92,9 +138,23 @@ def generate_token(
         existing_pending.enrollment_token = token
         existing_pending.token_expires_at = expires_at
         existing_pending.os_type = payload.os_type
+        existing_pending.desired_version = settings.SENSOR_LATEST_VERSION
+        existing_pending.permissions_json = json.dumps(perms)
+        existing_pending.scan_scope_json = json.dumps(scope)
         existing_pending.status = "Pending enrollment"
         existing_pending.error_message = None
         existing_pending.updated_at = datetime.utcnow()
+        record_audit_log(
+            db,
+            action="SENSOR_TOKEN_GENERATED",
+            organization_id=org.id,
+            user_id=user.id,
+            user_email=user.email,
+            target_type="Sensor",
+            target_id=existing_pending.id,
+            details=f"Refreshed enrollment token for sensor '{clean_name}'.",
+            ip_address=get_client_ip(request),
+        )
         db.commit()
         db.refresh(existing_pending)
         return existing_pending
@@ -104,25 +164,44 @@ def generate_token(
         asset_id=payload.asset_id,
         name=clean_name,
         os_type=payload.os_type,
+        version=settings.SENSOR_LATEST_VERSION,
+        desired_version=settings.SENSOR_LATEST_VERSION,
         status="Pending enrollment",
         enrollment_token=token,
         token_expires_at=expires_at,
         is_token_used=False,
+        permissions_json=json.dumps(perms),
+        scan_scope_json=json.dumps(scope),
         capabilities=json.dumps({
             "system_metrics": "Available",
             "active_connections": "Available",
-            "security_logs": "Available",
-            "device_discovery": "Available"
+            "security_logs": "Pending",
+            "host_posture": "Pending",
+            "device_discovery": "Available",
         })
     )
     db.add(sensor)
+    db.flush()
+    record_audit_log(
+        db,
+        action="SENSOR_TOKEN_GENERATED",
+        organization_id=org.id,
+        user_id=user.id,
+        user_email=user.email,
+        target_type="Sensor",
+        target_id=sensor.id,
+        details=f"Generated enrollment token for new sensor '{clean_name}'.",
+        ip_address=get_client_ip(request),
+    )
     db.commit()
     db.refresh(sensor)
     return sensor
 
-@router.post("/{sensor_id}/revoke", dependencies=[Depends(require_role(["Organization Owner", "Organization Administrator"]))])
+@router.post("/{sensor_id}/revoke", dependencies=[Depends(require_role(["Owner", "Admin"]))])
 def revoke_sensor(
     sensor_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
     org: Organization = Depends(get_current_org),
     db: Session = Depends(get_db)
 ):
@@ -133,8 +212,31 @@ def revoke_sensor(
     if not sensor:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sensor not found")
         
+    now = datetime.utcnow()
     sensor.status = "Revoked"
-    sensor.updated_at = datetime.utcnow()
+    sensor.monitoring_status = "Stopped"
+    sensor.monitoring_status_detail = "Sensor credentials revoked"
+    sensor.monitoring_status_updated_at = now
+    sensor.revoked_at = now
+    sensor.revoked_by_user_id = user.id
+    sensor.updated_at = now
+
+    from backend.app.models.response import SensorCommand
+    db.query(SensorCommand).filter(
+        SensorCommand.sensor_id == sensor.id,
+        SensorCommand.status.in_(["QUEUED", "DISPATCHED"]),
+    ).update({SensorCommand.status: "REVOKED"}, synchronize_session=False)
+    record_audit_log(
+        db,
+        action="SENSOR_REVOKED",
+        organization_id=org.id,
+        user_id=user.id,
+        user_email=user.email,
+        target_type="Sensor",
+        target_id=sensor.id,
+        details=f"Revoked sensor '{sensor.name}'.",
+        ip_address=get_client_ip(request),
+    )
     db.commit()
     return {"status": "success", "message": f"Sensor '{sensor.name}' credentials permanently revoked"}
 
@@ -196,16 +298,19 @@ def enroll_sensor(
     sensor.api_key_hash = hash_token(raw_api_key)
     sensor.is_token_used = True
     sensor.enrollment_token = None  # Clear token after single use
+    sensor.version = payload.sensor_version or sensor.version or "2.0.0"
+    sensor.desired_version = sensor.desired_version or settings.SENSOR_LATEST_VERSION
     sensor.status = "Online"
     sensor.capabilities = json.dumps(payload.capabilities or {
-        "host_metrics": "Available",
+        "system_metrics": "Available",
         "connections": "Available",
-        "security_logs": "Available",
-        "network_discovery": "Available"
+        "security_logs": "Pending",
+        "host_posture": "Available",
+        "device_discovery": "Available",
     })
     sensor.last_heartbeat = datetime.utcnow()
     sensor.updated_at = datetime.utcnow()
-    
+
     db.commit()
 
     return SensorEnrollResponse(
@@ -213,7 +318,9 @@ def enroll_sensor(
         asset_id=sensor.asset_id,
         api_key=raw_api_key,
         status="Online",
-        message="Sensor successfully enrolled and authenticated."
+        message="Sensor successfully enrolled and authenticated.",
+        permissions=resolve_sensor_permissions(sensor),
+        scan_scope=resolve_sensor_scan_scope(sensor),
     )
 
 @router.post("/heartbeat")
@@ -228,16 +335,20 @@ def sensor_heartbeat(
     now = datetime.utcnow()
     sensor.last_heartbeat = now
     sensor.status = "Online"
-    
+    if payload.sensor_version:
+        sensor.version = payload.sensor_version
+
     if payload.capabilities:
         sensor.capabilities = json.dumps(payload.capabilities)
-        
+
     # Update linked asset
     if sensor.asset_id:
         asset = db.query(Asset).filter(Asset.id == sensor.asset_id).first()
         if asset:
             asset.last_seen = now
             asset.health_status = "online"
+            if payload.os_version:
+                asset.os_version = payload.os_version
 
     # Check for active QUEUED commands assigned specifically to THIS sensor
     from backend.app.models.response import SensorCommand, ResponseExecution
@@ -283,18 +394,7 @@ def sensor_heartbeat(
             )
             db.add(audit)
 
-    # Support legacy pending_commands queue if present
-    if sensor.pending_commands:
-        try:
-            legacy_cmds = json.loads(sensor.pending_commands)
-            existing_ids = {cmd["id"] for cmd in commands_to_dispatch}
-            for lc in legacy_cmds:
-                if lc.get("id") not in existing_ids:
-                    commands_to_dispatch.append(lc)
-            sensor.pending_commands = None
-        except Exception:
-            sensor.pending_commands = None
-
+    # Unified single command queue via SensorCommand table (legacy Sensor.pending_commands removed)
     # Save heartbeat telemetry sample
     hb = SensorHeartbeat(
         sensor_id=sensor.id,
@@ -308,10 +408,15 @@ def sensor_heartbeat(
     )
     db.add(hb)
     db.commit()
+    target_version = sensor.desired_version or settings.SENSOR_LATEST_VERSION
     return {
         "status": "acknowledged",
         "timestamp": serialize_utc_datetime(now),
-        "dispatched_commands": commands_to_dispatch
+        "dispatched_commands": commands_to_dispatch,
+        "latest_sensor_version": target_version,
+        "update_available": bool(sensor.version and sensor.version != target_version),
+        "permissions": resolve_sensor_permissions(sensor),
+        "scan_scope": resolve_sensor_scan_scope(sensor),
     }
 
 @router.post("/commands/acknowledge")
@@ -394,6 +499,24 @@ def acknowledge_sensor_command(
                     exec_rec.status = "Failed"
                 exec_rec.completed_at = now
 
+        # Sync failed/aborted RUN_NETWORK_SCAN acknowledgements back to NetworkScanRun
+        if cmd.action == "RUN_NETWORK_SCAN" and payload.status == "FAILED":
+            from backend.app.models.network import NetworkScanRun
+
+            scan_run = (
+                db.query(NetworkScanRun)
+                .filter(
+                    NetworkScanRun.command_id == cmd.id,
+                    NetworkScanRun.organization_id == sensor.organization_id,
+                    NetworkScanRun.status.in_(["QUEUED", "RUNNING"]),
+                )
+                .first()
+            )
+            if scan_run:
+                scan_run.status = "FAILED"
+                scan_run.error_message = (payload.details or "Sensor refused or failed scan command")[:500]
+                scan_run.completed_at = now
+
     else:
         # Fallback for ad-hoc / legacy executions matching sensor's asset
         matched_execution = None
@@ -451,58 +574,119 @@ def ingest_sensor_telemetry(
     ingested_events_count = 0
     now = datetime.utcnow()
 
-    # 1. Process Security Events
-    for ev in payload.events:
+    # 1. Process Security Events (sanitize, normalize, deduplicate, transactional outbox)
+    from backend.app.core.log_sanitization import sanitize_event_fields
+    from backend.app.core.event_normalizer import normalize_event_metadata
+    from backend.app.core.worker import enqueue_outbox_job, publish_outbox_hint, process_outbox_job
+
+    deduplicated_events_count = 0
+    queued_job_ids: List[str] = []
+    # Bound batch size to protect against event floods
+    for ev in payload.events[:200]:
+        ev_ts = ev.timestamp or now
+        clean_title, clean_desc, clean_raw, clean_meta, redacted_hits = sanitize_event_fields(
+            ev.title,
+            ev.description,
+            ev.raw_payload or {},
+            ev.metadata or {},
+        )
+        (
+            norm_type,
+            category,
+            eff_source_type,
+            eff_channel,
+            eff_record_id,
+            eff_ext_id,
+            eff_hostname,
+            dedup_hash,
+        ) = normalize_event_metadata(
+            organization_id=sensor.organization_id,
+            is_demo=False,
+            event_type=ev.event_type,
+            title=clean_title,
+            source_ip=ev.source_ip,
+            destination_ip=ev.destination_ip,
+            asset_id=sensor.asset_id,
+            raw_payload=clean_raw,
+            timestamp=ev_ts,
+            source_type=ev.source_type,
+            source_channel=ev.source_channel,
+            source_record_id=ev.source_record_id,
+            external_event_id=ev.external_event_id,
+            source_hostname=ev.source_hostname,
+        )
+
+        existing_ev = (
+            db.query(SecurityEvent.id)
+            .filter(
+                SecurityEvent.organization_id == sensor.organization_id,
+                SecurityEvent.is_demo == False,
+                SecurityEvent.dedup_hash == dedup_hash,
+            )
+            .first()
+        )
+        if existing_ev:
+            deduplicated_events_count += 1
+            continue
+
         event_obj = SecurityEvent(
             organization_id=sensor.organization_id,
             asset_id=sensor.asset_id,
             sensor_id=sensor.id,
             event_type=ev.event_type,
             severity=ev.severity,
-            title=ev.title,
-            description=ev.description,
+            title=clean_title[:255],
+            description=clean_desc,
             source_ip=ev.source_ip,
             destination_ip=ev.destination_ip,
             source_port=ev.source_port,
             destination_port=ev.destination_port,
             protocol=ev.protocol,
-            raw_payload=json.dumps(ev.raw_payload or {}),
+            raw_payload=json.dumps(clean_raw, default=str),
+            external_event_id=eff_ext_id,
+            source_channel=eff_channel,
+            source_type=eff_source_type,
+            source_record_id=eff_record_id,
+            dedup_hash=dedup_hash,
+            normalized_event_type=norm_type,
+            event_category=category,
+            source_hostname=eff_hostname,
+            metadata_json=json.dumps(clean_meta, default=str) if clean_meta else None,
+            processing_status="queued",
+            redacted_fields_json=json.dumps(redacted_hits) if redacted_hits else None,
             is_simulated=bool(ev.is_simulated),
-            timestamp=ev.timestamp or now,
-            created_at=now
+            is_demo=False,
+            timestamp=ev_ts,
+            created_at=now,
         )
         db.add(event_obj)
         db.flush()
         ingested_events_count += 1
-        
-        # Trigger detection rules
-        run_detection_pipeline_for_event(db=db, event=event_obj)
 
-    # 2. Process Discovered LAN Devices
-    for dev in payload.discovered_devices:
-        existing = db.query(NetworkDevice).filter(
-            NetworkDevice.organization_id == sensor.organization_id,
-            NetworkDevice.ip_address == dev.ip_address
-        ).first()
-        if existing:
-            existing.last_seen = now
-            if dev.hostname:
-                existing.hostname = dev.hostname
-            if dev.mac_address:
-                existing.mac_address = dev.mac_address
-        else:
-            new_dev = NetworkDevice(
-                organization_id=sensor.organization_id,
-                ip_address=dev.ip_address,
-                mac_address=dev.mac_address,
-                hostname=dev.hostname,
-                vendor=dev.vendor,
-                device_type=dev.device_type,
-                is_authorized=True,
-                first_seen=now,
-                last_seen=now
-            )
-            db.add(new_dev)
+        job = enqueue_outbox_job(
+            db,
+            organization_id=sensor.organization_id,
+            is_demo=False,
+            job_type="process_security_event",
+            payload={"event_id": event_obj.id},
+            dedup_key=f"ev:{dedup_hash}",
+        )
+        queued_job_ids.append(job.id)
+
+    # 2. Process Discovered LAN Devices (MAC-first dedupe, history, single unknown-device alerting)
+    new_devs, updated_devs = upsert_discovered_devices(
+        db=db,
+        sensor=sensor,
+        devices_in=payload.discovered_devices,
+        default_gateway_ip=payload.gateway_ip,
+        default_subnet_cidr=payload.subnet_cidr,
+        interface_name=payload.interface_name,
+        wifi_ssid=payload.wifi_ssid,
+        hotspot_active=bool(payload.hotspot_active),
+        now=now,
+    )
+    if payload.internet_context:
+        record_internet_context(db, sensor, payload.internet_context, now=now)
 
     # 3. Process Active Connection Observations
     for conn in payload.active_connections_sample:
@@ -524,6 +708,7 @@ def ingest_sensor_telemetry(
             db.add(obs)
 
     # Telemetry ingestion updates activity timestamps; it does NOT fake a heartbeat
+    sensor.last_telemetry_at = now
     sensor.updated_at = now
     if sensor.asset_id:
         asset = db.query(Asset).filter(Asset.id == sensor.asset_id).first()
@@ -531,9 +716,219 @@ def ingest_sensor_telemetry(
             asset.last_seen = now
     db.commit()
 
+    # Publish Redis hints and process idempotently inline if worker is not external
+    for jid in queued_job_ids:
+        publish_outbox_hint(jid)
+        process_outbox_job(db, jid, worker_id="api-inline")
+
     return {
         "status": "success",
         "events_ingested": ingested_events_count,
+        "events_deduplicated": deduplicated_events_count,
         "devices_updated": len(payload.discovered_devices),
+        "new_devices": new_devs,
         "connections_recorded": len(payload.active_connections_sample)
     }
+
+
+@router.post("/network-scan-result")
+def submit_network_scan_result(
+    payload: NetworkScanResultIn,
+    sensor: Sensor = Depends(get_sensor_by_key),
+    db: Session = Depends(get_db),
+):
+    """Ingests results from a consented M03/M04 sensor scan, re-verifying consent & private CIDR scope."""
+    now = datetime.utcnow()
+    clean_cidr = validate_authorized_private_cidr(payload.target_cidr)
+
+    # Verify active tenant ScanConsent exists covering target_cidr before persisting scan output
+    active_consents = db.query(ScanConsent).filter(
+        ScanConsent.organization_id == sensor.organization_id,
+        ScanConsent.is_demo == bool(sensor.is_demo),
+        ScanConsent.is_active == True,
+    ).all()
+    if payload.consent_id:
+        matching_consent = next(
+            (c for c in active_consents if c.id == payload.consent_id and validate_target_in_consented_scope(clean_cidr, [c.cidr])),
+            None,
+        )
+    else:
+        matching_consent = next(
+            (c for c in active_consents if validate_target_in_consented_scope(clean_cidr, [c.cidr])),
+            None,
+        )
+
+    if not matching_consent:
+        record_audit_log(
+            db,
+            action="SCAN_RESULT_REJECTED_NO_CONSENT",
+            organization_id=sensor.organization_id,
+            user_id=None,
+            user_email=f"sensor-{sensor.id[:8]}",
+            target_type="Sensor",
+            target_id=sensor.id,
+            details=f"Rejected scan result for '{clean_cidr}': no active matching ScanConsent found.",
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Scan result rejected: no active consent covers this target CIDR.",
+        )
+
+    scan_run: Optional[NetworkScanRun] = None
+    if payload.scan_run_id:
+        scan_run = db.query(NetworkScanRun).filter(
+            NetworkScanRun.id == payload.scan_run_id,
+            NetworkScanRun.organization_id == sensor.organization_id,
+            NetworkScanRun.sensor_id == sensor.id,
+        ).first()
+    if not scan_run:
+        scan_run = NetworkScanRun(
+            organization_id=sensor.organization_id,
+            sensor_id=sensor.id,
+            consent_id=matching_consent.id,
+            command_id=payload.command_id,
+            target_cidr=clean_cidr,
+            scan_mode=payload.scan_mode[:80],
+            status=payload.status[:32],
+            rate_limit_applied=clamp_rate_limit(payload.rate_limit_applied),
+            started_at=payload.started_at or now,
+            completed_at=payload.completed_at or now,
+            is_demo=bool(sensor.is_demo),
+            created_at=now,
+        )
+        db.add(scan_run)
+        db.flush()
+    else:
+        scan_run.status = payload.status[:32]
+        scan_run.error_message = (payload.error_message or "")[:500] or None
+        scan_run.started_at = payload.started_at or scan_run.started_at or now
+        scan_run.completed_at = payload.completed_at or now
+
+    new_devs, updated_devs = upsert_discovered_devices(
+        db=db,
+        sensor=sensor,
+        devices_in=payload.devices,
+        default_gateway_ip=payload.gateway_ip,
+        default_gateway_mac=payload.gateway_mac,
+        default_subnet_cidr=clean_cidr,
+        interface_name=payload.interface_name,
+        wifi_ssid=payload.wifi_ssid,
+        hotspot_active=bool(payload.hotspot_active),
+        scan_run_id=scan_run.id,
+        now=now,
+    )
+    findings_cnt = ingest_network_scan_findings(db, sensor, scan_run, payload.findings, now=now)
+    if payload.internet_context:
+        record_internet_context(db, sensor, payload.internet_context, now=now)
+
+    scan_run.hosts_alive_count = len(payload.devices)
+    scan_run.new_devices_count = new_devs
+    scan_run.findings_count = findings_cnt
+
+    if payload.command_id:
+        from backend.app.models.response import SensorCommand
+        cmd = db.query(SensorCommand).filter(
+            SensorCommand.id == payload.command_id,
+            SensorCommand.sensor_id == sensor.id,
+            SensorCommand.organization_id == sensor.organization_id,
+        ).first()
+        if cmd and cmd.status in ("QUEUED", "DISPATCHED"):
+            cmd.status = "ACKNOWLEDGED"
+            cmd.acknowledged_at = now
+            cmd.result_status = "SUCCESS" if payload.status == "COMPLETED" else "FAILED"
+            cmd.result_details = f"Hosts alive: {len(payload.devices)}, new: {new_devs}, findings: {findings_cnt}"
+
+    sensor.last_telemetry_at = now
+    sensor.updated_at = now
+    record_audit_log(
+        db,
+        action="NETWORK_SCAN_COMPLETED",
+        organization_id=sensor.organization_id,
+        user_id=None,
+        user_email=f"sensor-{sensor.id[:8]}",
+        target_type="NetworkScanRun",
+        target_id=scan_run.id,
+        details=f"Sensor '{sensor.name}' completed consented scan of {clean_cidr} ({len(payload.devices)} alive, {new_devs} new, {findings_cnt} findings).",
+    )
+    db.commit()
+    return {
+        "status": "recorded",
+        "scan_run_id": scan_run.id,
+        "hosts_alive": len(payload.devices),
+        "new_devices": new_devs,
+        "updated_devices": updated_devs,
+        "findings_recorded": findings_cnt,
+    }
+
+
+@router.post("/monitoring-state")
+def report_sensor_monitoring_state(
+    payload: SensorMonitoringStateIn,
+    sensor: Sensor = Depends(get_sensor_by_key),
+    db: Session = Depends(get_db),
+):
+    """Updates sensor-reported monitoring lifecycle state (Running / Stopped / Error) cleanly."""
+    now = datetime.utcnow()
+    sensor.monitoring_status = payload.status
+    sensor.monitoring_status_detail = (payload.detail or "")[:500] or None
+    sensor.monitoring_status_updated_at = now
+    if payload.sensor_version:
+        sensor.version = payload.sensor_version
+    sensor.updated_at = now
+
+    record_audit_log(
+        db,
+        action=f"SENSOR_MONITORING_{payload.status.upper()}",
+        organization_id=sensor.organization_id,
+        user_id=None,
+        user_email=f"sensor-{sensor.id[:8]}",
+        target_type="Sensor",
+        target_id=sensor.id,
+        details=f"Sensor '{sensor.name}' monitoring transitioned to '{payload.status}'. {sensor.monitoring_status_detail or ''}".strip(),
+    )
+    db.commit()
+    return {
+        "status": "recorded",
+        "sensor_id": sensor.id,
+        "monitoring_status": sensor.monitoring_status,
+        "updated_at": serialize_utc_datetime(now),
+    }
+
+
+@router.post("/{sensor_id}/control-grant")
+def create_sensor_control_grant(
+    sensor_id: str,
+    payload: SensorControlGrantRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_current_org),
+    db: Session = Depends(get_db),
+):
+    """Issues a short-lived signed grant for browser-to-localhost controller communication (zero server RCE)."""
+    allowed = ["Owner", "Admin", "Analyst", "Viewer"] if payload.action == "status" else ["Owner", "Admin", "Analyst"]
+    require_role(allowed)(user=user, org=org, db=db)
+
+    sensor = db.query(Sensor).filter(
+        Sensor.id == sensor_id,
+        Sensor.organization_id == org.id,
+        Sensor.is_demo == org.demo_mode_enabled,
+    ).first()
+    if not sensor:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sensor not found")
+
+    grant_bundle = issue_sensor_control_grant(sensor=sensor, org=org, user=user, action=payload.action)
+    if payload.action in ("start", "stop"):
+        record_audit_log(
+            db,
+            action=f"SENSOR_CONTROL_{payload.action.upper()}_GRANTED",
+            organization_id=org.id,
+            user_id=user.id,
+            user_email=user.email,
+            target_type="Sensor",
+            target_id=sensor.id,
+            details=f"Issued local monitoring '{payload.action}' grant for sensor '{sensor.name}'.",
+            ip_address=get_client_ip(request),
+        )
+        db.commit()
+    return grant_bundle

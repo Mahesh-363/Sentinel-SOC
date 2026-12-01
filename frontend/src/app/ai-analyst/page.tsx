@@ -57,21 +57,21 @@ function AiAnalystContent() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-100 flex items-center gap-2">
-            <Bot className="w-5 h-5 text-cyan-400" />
+            <Bot className="w-5 h-5 text-sky-300" />
             Sentinel AI Security Analyst
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
             Grounded, advisory AI assistant for threat analysis, alert correlation, and incident investigation
           </p>
         </div>
-        <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-800/40 text-cyan-300 text-xs font-mono">
-          <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+        <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-sky-400/10 border border-sky-300/25 text-sky-300 text-xs font-mono">
+          <Sparkles className="w-3.5 h-3.5 text-sky-300" />
           <span>Advisory AI &bull; Human-in-the-Loop</span>
         </div>
       </div>
 
       {/* Investigation Query Form */}
-      <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 shadow-sm space-y-4">
+      <div className="p-5 rounded-2xl soc-glass-panel space-y-4">
         <form onSubmit={handleInvestigate} className="space-y-4 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -79,7 +79,7 @@ function AiAnalystContent() {
               <select
                 value={targetType}
                 onChange={(e) => setTargetType(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
               >
                 <option value="general">General SOC Query / Telemetry Guidance</option>
                 <option value="ip">Public / Private IP Investigation</option>
@@ -100,7 +100,7 @@ function AiAnalystContent() {
                   value={targetId}
                   onChange={(e) => setTargetId(e.target.value)}
                   placeholder="e.g. 185.220.101.5 or INC-01"
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                  className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60 font-mono"
                 />
               </div>
             )}
@@ -115,7 +115,7 @@ function AiAnalystContent() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="e.g. What evidence indicates this is a brute-force attack? What containment steps should I take?"
-              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+              className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-200 focus:outline-none focus:border-sky-300/60"
             />
           </div>
 
@@ -126,7 +126,7 @@ function AiAnalystContent() {
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs flex items-center gap-2 transition-colors disabled:opacity-50"
+              className="px-5 py-2.5 rounded-lg bg-sky-300 hover:bg-sky-200 text-slate-950 font-semibold text-xs flex items-center gap-2 transition-colors disabled:opacity-50"
             >
               {loading ? (
                 <>
@@ -146,18 +146,27 @@ function AiAnalystContent() {
 
       {/* AI Analysis Report */}
       {response && (
-        <div className="p-6 rounded-xl bg-[#0F172A] border border-slate-800 space-y-4 shadow-md">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div className="p-6 rounded-2xl soc-glass-panel space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] gap-3 flex-wrap">
             <div className="flex items-center gap-2">
-              <FileCheck className="w-5 h-5 text-cyan-400" />
+              <FileCheck className="w-5 h-5 text-sky-300" />
               <h2 className="text-sm font-bold text-slate-100 uppercase tracking-wider">
                 Advisory Security Investigation Briefing
               </h2>
             </div>
-            <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
+            <div className="flex items-center gap-2.5 text-[11px] font-mono text-slate-400">
               <span>Model: {response.model}</span>
               <span>&bull;</span>
-              <span className="text-cyan-400">{response.provider.toUpperCase()}</span>
+              <span className="text-sky-300">{response.provider.toUpperCase()}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(JSON.stringify(response, null, 2));
+                }}
+                className="px-2 py-0.5 rounded-lg bg-[#0b1829] border border-cyan-500/20 text-slate-300 hover:text-sky-300 text-[10px]"
+              >
+                Copy JSON
+              </button>
             </div>
           </div>
 
@@ -170,7 +179,7 @@ function AiAnalystContent() {
               <span className="font-semibold text-slate-300">Verified Evidence Sources:</span>
               <div className="flex flex-wrap gap-2 mt-1">
                 {response.evidence_sources.map((src: string, i: number) => (
-                  <span key={i} className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-cyan-300 font-mono text-[11px]">
+                  <span key={i} className="px-2 py-0.5 rounded bg-white/[0.04] border border-white/[0.09] text-sky-300 font-mono text-[11px]">
                     {src}
                   </span>
                 ))}
@@ -188,7 +197,7 @@ export default function AiAnalystPage() {
     <AppShell>
       <Suspense fallback={
         <div className="p-8 flex items-center justify-center text-slate-400 text-xs">
-          <Loader2 className="w-5 h-5 animate-spin mr-2 text-cyan-400" />
+          <Loader2 className="w-5 h-5 animate-spin mr-2 text-sky-300" />
           Loading AI Security Analyst...
         </div>
       }>

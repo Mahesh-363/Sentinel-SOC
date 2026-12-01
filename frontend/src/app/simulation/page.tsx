@@ -110,7 +110,7 @@ export default function SimulationPage() {
           </div>
           <button
             onClick={handleResetLab}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-red-400 hover:border-red-800 text-xs font-semibold transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.09] text-slate-400 hover:text-red-400 hover:border-red-800 text-xs font-semibold transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Simulation Lab Data</span>
@@ -118,8 +118,8 @@ export default function SimulationPage() {
         </div>
 
         {/* Lab Rules of Engagement */}
-        <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-300 space-y-2">
-          <div className="flex items-center gap-2 text-cyan-400 font-semibold">
+        <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs text-slate-300 space-y-2">
+          <div className="flex items-center gap-2 text-sky-300 font-semibold">
             <Terminal className="w-4 h-4" />
             <span>Lab Rules of Engagement &amp; Safety Assurances</span>
           </div>
@@ -133,7 +133,7 @@ export default function SimulationPage() {
           {SIMULATION_SCENARIOS.map((scen) => (
             <div
               key={scen.id}
-              className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 flex flex-col justify-between space-y-4 shadow-sm"
+              className="p-5 rounded-2xl soc-glass-panel flex flex-col justify-between space-y-4 shadow-sm"
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -151,7 +151,7 @@ export default function SimulationPage() {
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 leading-relaxed">{scen.description}</p>
-                <div className="mt-3 text-[11px] font-mono text-cyan-400">
+                <div className="mt-3 text-[11px] font-mono text-sky-300">
                   Target Rule: {scen.targetRule}
                 </div>
               </div>
@@ -159,7 +159,7 @@ export default function SimulationPage() {
               <button
                 onClick={() => handleRunSimulation(scen.id)}
                 disabled={running}
-                className="w-full py-2 px-3 rounded-lg bg-cyan-950/80 border border-cyan-800/60 hover:bg-cyan-900/80 text-cyan-300 font-semibold text-xs flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                className="w-full py-2 px-3 rounded-lg bg-cyan-950/80 border border-cyan-800/60 hover:bg-cyan-900/80 text-sky-300 font-semibold text-xs flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
               >
                 {running ? (
                   <>
@@ -168,7 +168,7 @@ export default function SimulationPage() {
                   </>
                 ) : (
                   <>
-                    <Play className="w-3.5 h-3.5 text-cyan-400" />
+                    <Play className="w-3.5 h-3.5 text-sky-300" />
                     <span>Launch Scenario</span>
                   </>
                 )}
@@ -179,8 +179,8 @@ export default function SimulationPage() {
 
         {/* Simulation Output Result Box */}
         {result && (
-          <div className="p-5 rounded-xl bg-[#0F172A] border border-slate-800 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="p-5 rounded-2xl soc-glass-panel space-y-3">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <div className="flex items-center gap-2 text-emerald-400 font-semibold text-sm">
                 <CheckCircle className="w-4 h-4" />
                 <span>Simulation Executed Successfully</span>
@@ -191,15 +191,15 @@ export default function SimulationPage() {
             </div>
 
             <div className="grid grid-cols-3 gap-3 text-center">
-              <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+              <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                 <div className="text-slate-400 text-xs">Events Ingested</div>
                 <div className="text-xl font-bold font-mono text-slate-100 mt-1">{result.events_generated}</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+              <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                 <div className="text-slate-400 text-xs">Alerts Fired</div>
                 <div className="text-xl font-bold font-mono text-red-400 mt-1">{result.alerts_triggered}</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-900 border border-slate-800">
+              <div className="p-3 rounded-lg bg-white/[0.04] border border-white/[0.09]">
                 <div className="text-slate-400 text-xs">Incidents Opened</div>
                 <div className="text-xl font-bold font-mono text-amber-400 mt-1">{result.incidents_created}</div>
               </div>
@@ -212,7 +212,7 @@ export default function SimulationPage() {
             <div className="flex justify-end gap-3 pt-2">
               <a
                 href="/detections"
-                className="text-xs text-cyan-400 hover:underline font-semibold"
+                className="text-xs text-sky-300 hover:underline font-semibold"
               >
                 Inspect Alerts in Detection Center &rarr;
               </a>

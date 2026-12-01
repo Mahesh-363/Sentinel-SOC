@@ -1,13 +1,14 @@
 import json
 from datetime import datetime, timedelta
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
-from backend.app.core.dependencies import get_current_org, require_role
+from backend.app.core.audit import get_client_ip, record_audit_log
+from backend.app.core.dependencies import get_current_org, get_current_user, require_role
 from backend.app.core.detection_engine import run_detection_pipeline_for_event
-from backend.app.models.auth import Organization
+from backend.app.models.auth import Organization, User
 from backend.app.models.events import SecurityEvent
 from backend.app.models.detections import DetectionResult
 from backend.app.models.incidents import Incident, IncidentEvent
@@ -16,12 +17,25 @@ from backend.app.schemas.simulation import AttackSimulationRequest, AttackSimula
 
 router = APIRouter(prefix="/simulation", tags=["Attack Simulation Lab"])
 
-@router.post("/run", response_model=AttackSimulationResult, dependencies=[Depends(require_role(["Organization Owner", "Organization Administrator", "Security Analyst"]))])
+@router.post("/run", response_model=AttackSimulationResult, dependencies=[Depends(require_role(["Owner", "Admin", "Analyst"]))])
 def run_attack_simulation(
     payload: AttackSimulationRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
     org: Organization = Depends(get_current_org),
     db: Session = Depends(get_db)
 ):
+    record_audit_log(
+        db,
+        action="SIMULATION_STARTED",
+        organization_id=org.id,
+        user_id=user.id,
+        user_email=user.email,
+        target_type="AttackSimulation",
+        target_id=payload.simulation_type,
+        details=f"Started '{payload.simulation_type}' simulation scan/exercise.",
+        ip_address=get_client_ip(request),
+    )
     """
     Executes safe, localized, explicitly labeled simulation fixtures to verify detection rules and alerts.
     Does NOT execute real destructive attacks or scan unauthorized external ranges.

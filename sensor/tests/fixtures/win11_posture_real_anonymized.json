@@ -1,0 +1,58 @@
+{
+  "defender": {
+    "rc": 0,
+    "out": "{\"AMServiceEnabled\":true,\"AntivirusEnabled\":true,\"RealTimeProtectionEnabled\":true,\"AntispywareEnabled\":true,\"BehaviorMonitorEnabled\":true,\"IoavProtectionEnabled\":true,\"AntivirusSignatureAge\":0,\"AntivirusSignatureLastUpdated\":\"\\/Date(1795654565000)\\/\",\"QuickScanAge\":1}",
+    "err": ""
+  },
+  "firewall": {
+    "rc": 0,
+    "out": "[{\"Name\":\"Domain\",\"DefaultInboundAction\":\"NotConfigured\",\"DefaultOutboundAction\":\"NotConfigured\",\"Enabled\":true},{\"Name\":\"Private\",\"DefaultInboundAction\":\"NotConfigured\",\"DefaultOutboundAction\":\"NotConfigured\",\"Enabled\":true},{\"Name\":\"Public\",\"DefaultInboundAction\":\"NotConfigured\",\"DefaultOutboundAction\":\"NotConfigured\",\"Enabled\":true}]",
+    "err": ""
+  },
+  "bitlocker_access_denied": {
+    "rc": 2147749891,
+    "out": "BitLocker Drive Encryption: Configuration Tool version 10.0.26100\nCopyright (C) 2013 Microsoft Corporation. All rights reserved.\n\nERROR: An attempt to access a required resource was denied.\n\nCheck that you have administrative rights on the computer.\n",
+    "err": ""
+  },
+  "bitlocker_elevated_sample": {
+    "rc": 0,
+    "out": "[{\"MountPoint\":\"C:\",\"ProtectionStatus\":1,\"VolumeStatus\":\"FullyEncrypted\",\"EncryptionPercentage\":100}]",
+    "err": ""
+  },
+  "windows_update": {
+    "rc": 0,
+    "out": "{\"service_status\":\"Stopped\",\"recent_hotfixes\":[{\"HotFixID\":\"KB5132056\",\"Description\":\"Update\",\"InstalledOnIso\":\"2026-11-23\"},{\"HotFixID\":\"KB5132688\",\"Description\":\"Security Update\",\"InstalledOnIso\":\"2026-11-14\"},{\"HotFixID\":\"KB5127936\",\"Description\":\"Update\",\"InstalledOnIso\":\"2026-10-29\"}],\"reboot_pending\":false}",
+    "err": ""
+  },
+  "local_admins": {
+    "rc": 0,
+    "out": "[{\"Name\":\"WORKSTATION-01\\\\Administrator\",\"ObjectClass\":\"User\",\"PrincipalSource\":1},{\"Name\":\"WORKSTATION-01\\\\OperatorUser\",\"ObjectClass\":\"User\",\"PrincipalSource\":1}]",
+    "err": ""
+  },
+  "rdp": {
+    "rc": 0,
+    "out": "{\"fDenyTSConnections\":1}",
+    "err": ""
+  },
+  "rdp_nla": {
+    "rc": 0,
+    "out": "{\"UserAuthentication\":1}",
+    "err": ""
+  },
+  "smb1": {
+    "rc": 0,
+    "out": "{\"EnableSMB1Protocol\":false}",
+    "err": ""
+  },
+  "installed_software": {
+    "rc": 0,
+    "out": "[{\"DisplayName\":\"7-Zip 26.06 (x64)\",\"DisplayVersion\":\"26.06\",\"Publisher\":\"Igor Pavlov\",\"InstallDate\":null},{\"DisplayName\":\"Docker Desktop\",\"DisplayVersion\":\"4.99.0\",\"Publisher\":\"Docker Inc.\",\"InstallDate\":null},{\"DisplayName\":\"Git\",\"DisplayVersion\":\"2.56.0.4\",\"Publisher\":\"The Git Development Community\",\"InstallDate\":\"20261114\"},{\"DisplayName\":\"Microsoft SQL Server 2025 (64-bit)\",\"DisplayVersion\":null,\"Publisher\":\"Microsoft Corporation\",\"InstallDate\":null}]",
+    "err": ""
+  },
+  "listening_ports": [
+    {"ip": "0.0.0.0", "port": 49664, "pid": 1368, "process_name": "lsass.exe"},
+    {"ip": "0.0.0.0", "port": 445, "pid": 4, "process_name": "System"},
+    {"ip": "127.0.0.1", "port": 6379, "process_name": "redis-server.exe", "pid": 4816},
+    {"ip": "::", "port": 3389, "pid": 1100, "process_name": "requires administrator"}
+  ]
+}
