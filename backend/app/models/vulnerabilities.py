@@ -12,7 +12,7 @@ from sqlalchemy import (
     String,
     Text,
 )
-from backend.app.database import Base
+from backend.app.db.base import Base
 
 
 def _gen_uuid() -> str:

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import Column, String, Boolean, DateTime, ForeignKey, Text, Integer, Index, UniqueConstraint
 from sqlalchemy.orm import relationship
-from backend.app.database import Base
+from backend.app.db.base import Base
 
 def generate_uuid():
     return str(uuid.uuid4())

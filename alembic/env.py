@@ -9,18 +9,19 @@ from alembic import context
 # Add repository root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from backend.app.config import settings
-from backend.app.database import Base, engine
-import backend.app.models  # Ensures all ORM models are registered
+from backend.app.migration_config import MigrationSettings
+from backend.app.models import Base  # Ensures all ORM models are registered without loading runtime Settings()
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
 
-# Set sqlalchemy.url dynamically from settings if not explicitly configured in ini
+# Obtain connection exclusively from MIGRATION_DATABASE_URL (or explicit programmatic sqlalchemy.url).
+# Never fall back to runtime DATABASE_URL or require application-only runtime secrets.
 _current_url = config.get_main_option("sqlalchemy.url")
 if not _current_url or _current_url.startswith("driver://"):
-    config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+    _migration_settings = MigrationSettings()
+    config.set_main_option("sqlalchemy.url", _migration_settings.get_migration_database_url())
 
 # Interpret the config file for Python logging.
 if config.config_file_name is not None:
@@ -59,16 +60,12 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode, respecting explicit sqlalchemy.url overrides."""
-    configured_url = config.get_main_option("sqlalchemy.url")
-    if configured_url and configured_url != settings.DATABASE_URL:
-        connectable = engine_from_config(
-            config.get_section(config.config_ini_section, {}),
-            prefix="sqlalchemy.",
-            poolclass=pool.NullPool,
-        )
-    else:
-        connectable = engine
+    """Run migrations in 'online' mode using MIGRATION_DATABASE_URL or explicit sqlalchemy.url."""
+    connectable = engine_from_config(
+        config.get_section(config.config_ini_section, {}),
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
 
     with connectable.connect() as connection:
         context.configure(

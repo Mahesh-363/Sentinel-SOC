@@ -56,7 +56,27 @@ def upgrade() -> None:
     inspector = sa.inspect(bind)
 
     # 1. Users hardening & MFA fields
-    _add_col_if_missing(inspector, "users", sa.Column("must_change_password", sa.Boolean(), nullable=False, server_default=sa.false()))
+    user_cols = _get_columns(inspector, "users")
+    if "must_change_password" not in user_cols:
+        op.add_column(
+            "users",
+            sa.Column("must_change_password", sa.Boolean(), nullable=False, server_default=sa.false()),
+        )
+    else:
+        null_count = bind.execute(
+            sa.text("SELECT COUNT(*) FROM users WHERE must_change_password IS NULL")
+        ).scalar_one()
+        if null_count and int(null_count) > 0:
+            raise RuntimeError(
+                f"Cannot enforce NOT NULL on users.must_change_password: found {null_count} NULL row(s)."
+            )
+        with op.batch_alter_table("users", schema=None) as batch_op:
+            batch_op.alter_column(
+                "must_change_password",
+                existing_type=sa.Boolean(),
+                nullable=False,
+                server_default=sa.false(),
+            )
     _add_col_if_missing(inspector, "users", sa.Column("account_type", sa.String(length=32), nullable=False, server_default="organization"))
     _add_col_if_missing(inspector, "users", sa.Column("mfa_pending_secret", sa.Text(), nullable=True))
     _add_col_if_missing(inspector, "users", sa.Column("mfa_backup_codes_hash", sa.Text(), nullable=True))

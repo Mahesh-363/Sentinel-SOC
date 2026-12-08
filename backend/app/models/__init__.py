@@ -1,4 +1,4 @@
-from backend.app.database import Base
+from backend.app.db.base import Base
 from backend.app.models.auth import (
     User,
     Organization,

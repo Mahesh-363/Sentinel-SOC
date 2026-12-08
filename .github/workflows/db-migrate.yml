@@ -1,0 +1,61 @@
+name: Database Migration (Staging)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_target:
+        description: "Type 'staging' to confirm isolated staging migration"
+        required: true
+        default: "staging"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-migrate-staging
+  cancel-in-progress: false
+
+jobs:
+  migrate-staging:
+    name: Migrate Isolated Staging Database
+    runs-on: ubuntu-latest
+    environment: staging
+    if: ${{ github.event.inputs.confirm_target == 'staging' }}
+    env:
+      ENVIRONMENT: production
+      MIGRATION_DATABASE_URL: ${{ secrets.STAGING_MIGRATION_DATABASE_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Run offline staging migration preflight
+        shell: pwsh
+        env:
+          FORBIDDEN_PRODUCTION_PROJECT_REF: ${{ vars.FORBIDDEN_PRODUCTION_PROJECT_REF }}
+        run: |
+          & ./scripts/validate_phase3g_staging_preflight.ps1 -MigrationOnly
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4062316d9814f # v5.6.0
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install migration dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Check current Alembic revision
+        run: |
+          alembic current
+
+      - name: Run Alembic upgrade head (sentinel_migrator)
+        run: |
+          alembic upgrade head
+
+      - name: Verify post-migration Alembic revision
+        run: |
+          alembic current

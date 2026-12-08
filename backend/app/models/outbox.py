@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from sqlalchemy import Column, String, Boolean, DateTime, ForeignKey, Text, Integer, Index
-from backend.app.database import Base
+from backend.app.db.base import Base
 
 
 def generate_uuid():
