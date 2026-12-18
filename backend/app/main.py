@@ -60,8 +60,16 @@ from backend.app.api.v1.public_demo import router as public_demo_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: database schema must be managed via Alembic; seed baseline data safely
-    seed_database()
+    # Startup: database schema must be managed via Alembic.
+    # Never execute privileged bootstrap seeding under runtime sentinel_runtime when RLS is enforced.
+    if settings.MIGRATION_DATABASE_URL or (
+        not settings.RLS_ENFORCEMENT_ENABLED and is_development_environment(settings.ENVIRONMENT)
+    ):
+        seed_database()
+    else:
+        logger.info(
+            "Skipping startup seed_database(): runtime process does not hold migration/bootstrap credentials."
+        )
 
     # M4: Warn operators when Redis is absent — rate limits are per-process only
     _redis_url = getattr(settings, "REDIS_URL", None)

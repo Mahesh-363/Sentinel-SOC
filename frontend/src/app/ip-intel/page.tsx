@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { AppShell } from "../../components/layout/AppShell";
 import { fetchApi } from "../../lib/api";
 import { formatLocalDateTime } from "../../lib/date";
@@ -25,8 +26,9 @@ import {
   Info
 } from "lucide-react";
 
-export default function IpIntelPage() {
-  const [queryIp, setQueryIp] = useState("");
+function IpIntelContent() {
+  const searchParams = useSearchParams();
+  const [queryIp, setQueryIp] = useState(searchParams.get("target") || "");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +69,15 @@ export default function IpIntelPage() {
     fetchIocs();
   }, []);
 
+  useEffect(() => {
+    const targetParam = (searchParams.get("target") || "").trim();
+    if (targetParam) {
+      setQueryIp(targetParam);
+      handleInvestigate(undefined, targetParam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
   const fetchProviders = async () => {
     try {
       const data = await fetchApi("/ip-intelligence/providers");
@@ -76,14 +87,15 @@ export default function IpIntelPage() {
     }
   };
 
-  const handleInvestigate = async (e?: React.FormEvent) => {
+  const handleInvestigate = async (e?: React.FormEvent, overrideIp?: string) => {
     if (e) e.preventDefault();
-    if (!queryIp.trim()) return;
+    const targetIp = (overrideIp !== undefined ? overrideIp : queryIp).trim();
+    if (!targetIp) return;
     setLoading(true);
     setError(null);
     setNoteSavedMsg(null);
     try {
-      const data = await fetchApi(`/ip-intelligence/investigate?ip=${encodeURIComponent(queryIp.trim())}`);
+      const data = await fetchApi(`/ip-intelligence/investigate?ip=${encodeURIComponent(targetIp)}`);
       setResult(data);
       if (data.saved_investigation) {
         setVerdict(data.saved_investigation.verdict || "Inconclusive");
@@ -858,5 +870,13 @@ export default function IpIntelPage() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+export default function IpIntelPage() {
+  return (
+    <Suspense fallback={null}>
+      <IpIntelContent />
+    </Suspense>
   );
 }

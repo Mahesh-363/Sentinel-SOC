@@ -7,10 +7,6 @@ export default function TermsPage() {
       title="Terms of Service"
       subtitle="Authorized use, network scanning consent, and operational responsibilities."
     >
-      {/* M7: Draft notice — owner must review before public commercial launch */}
-      <section className="p-3 rounded-lg bg-amber-950/40 border border-amber-700/60 text-amber-200 text-xs mb-2">
-        <strong>⚠ DRAFT</strong> — These Terms of Service are a template pending legal review and owner completion. They must be reviewed and approved by a qualified legal professional before public commercial use.
-      </section>
       <section className="space-y-2">
         <h2 className="text-base font-semibold text-slate-100">1. Authorized Security Operations Only</h2>
         <p>

@@ -14,7 +14,15 @@ from backend.app.core.datetime_utils import serialize_utc_datetime
 from backend.app.core.dependencies import get_current_org, get_current_user, require_role
 from backend.app.core.security import verify_password
 from backend.app.database import get_db
-from backend.app.models.assets import Asset, Sensor
+from backend.app.models.assets import Asset, Sensor, SensorHeartbeat
+from backend.app.models.ai import (
+    AIInvestigation,
+    AIUsageRecord,
+    DiagnosticShare,
+    HelpdeskConversation,
+    HelpdeskFeedback,
+    HelpdeskMessage,
+)
 from backend.app.models.auth import (
     AuditLog,
     EncryptedSecret,
@@ -24,11 +32,16 @@ from backend.app.models.auth import (
     User,
     UserSession,
 )
-from backend.app.models.aws import AWSAccount, AWSFinding
-from backend.app.models.detections import DetectionResult
-from backend.app.models.events import IPInvestigation, SecurityEvent, ThreatIndicator
+from backend.app.models.aws import AWSAccount, AWSFinding, AWSResource
+from backend.app.models.detections import (
+    AlertTransitionHistory,
+    CorrelatedEventGroup,
+    DetectionResult,
+    DetectionRule,
+)
+from backend.app.models.events import IPInvestigation, SecurityEvent, ThreatIndicator, ThreatIntelFeedRun
 from backend.app.models.findings import Finding, HostPostureSnapshot
-from backend.app.models.incidents import Incident, IncidentComment
+from backend.app.models.incidents import Incident, IncidentComment, IncidentEvent, IncidentEvidence, IncidentTimelineEntry
 from backend.app.models.network import (
     DeviceConnectionHistory,
     IPObservation,
@@ -40,6 +53,9 @@ from backend.app.models.network import (
     ScanConsent,
     SensorInternetContext,
 )
+from backend.app.models.notifications import Notification, NotificationPreference
+from backend.app.models.outbox import OutboxJob
+from backend.app.models.response import ResponseExecution, ResponsePlaybook, SensorCommand
 from backend.app.models.vulnerabilities import (
     InstalledSoftwareItem,
     VulnerabilityFinding,
@@ -189,15 +205,44 @@ def purge_organization_telemetry_data(
     db: Session = Depends(get_db),
 ):
     """Owner-only deletion of operational telemetry/findings/assets inside an organization (audit trail preserved)."""
+    deleted_counts: Dict[str, int] = {}
+
     inc_ids = [row[0] for row in db.query(Incident.id).filter(Incident.organization_id == org.id).all()]
     if inc_ids:
-        db.query(IncidentComment).filter(IncidentComment.incident_id.in_(inc_ids)).delete(synchronize_session=False)
+        deleted_counts["incident_comments"] = db.query(IncidentComment).filter(IncidentComment.incident_id.in_(inc_ids)).delete(synchronize_session=False)
+        deleted_counts["incident_timeline_entries"] = db.query(IncidentTimelineEntry).filter(IncidentTimelineEntry.incident_id.in_(inc_ids)).delete(synchronize_session=False)
+        deleted_counts["incident_evidence"] = db.query(IncidentEvidence).filter(IncidentEvidence.incident_id.in_(inc_ids)).delete(synchronize_session=False)
+        deleted_counts["incident_events"] = db.query(IncidentEvent).filter(IncidentEvent.incident_id.in_(inc_ids)).delete(synchronize_session=False)
 
-    deleted_counts: Dict[str, int] = {}
+    conv_ids = [row[0] for row in db.query(HelpdeskConversation.id).filter(HelpdeskConversation.organization_id == org.id).all()]
+    if conv_ids:
+        msg_ids = [row[0] for row in db.query(HelpdeskMessage.id).filter(HelpdeskMessage.conversation_id.in_(conv_ids)).all()]
+        if msg_ids:
+            deleted_counts["helpdesk_feedbacks"] = db.query(HelpdeskFeedback).filter(HelpdeskFeedback.message_id.in_(msg_ids)).delete(synchronize_session=False)
+        deleted_counts["diagnostic_shares"] = db.query(DiagnosticShare).filter(DiagnosticShare.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
+        deleted_counts["helpdesk_messages"] = db.query(HelpdeskMessage).filter(HelpdeskMessage.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
+
+    sensor_ids = [row[0] for row in db.query(Sensor.id).filter(Sensor.organization_id == org.id).all()]
+    if sensor_ids:
+        deleted_counts["sensor_heartbeats"] = db.query(SensorHeartbeat).filter(SensorHeartbeat.sensor_id.in_(sensor_ids)).delete(synchronize_session=False)
+
     for model in (
+        OutboxJob,
+        Notification,
+        NotificationPreference,
+        AIInvestigation,
+        AIUsageRecord,
+        HelpdeskConversation,
+        ResponseExecution,
+        ResponsePlaybook,
+        SensorCommand,
+        AlertTransitionHistory,
+        CorrelatedEventGroup,
         DetectionResult,
+        DetectionRule,
         SecurityEvent,
         ThreatIndicator,
+        ThreatIntelFeedRun,
         IPObservation,
         IPInvestigation,
         DeviceConnectionHistory,
@@ -215,6 +260,7 @@ def purge_organization_telemetry_data(
         Finding,
         HostPostureSnapshot,
         AWSFinding,
+        AWSResource,
         AWSAccount,
         Sensor,
         Asset,

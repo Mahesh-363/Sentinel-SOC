@@ -16,6 +16,10 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except Exception:
         return False
 
+JWT_ISSUER = "sentinel-soc"
+JWT_AUDIENCE = "sentinel-soc-api"
+
+
 def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
     now_utc = datetime.now(timezone.utc)
@@ -24,13 +28,23 @@ def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta]
     else:
         expire = now_utc + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode.setdefault("iat", int(now_utc.timestamp()))
+    to_encode.setdefault("iss", JWT_ISSUER)
+    to_encode.setdefault("aud", JWT_AUDIENCE)
+    to_encode.setdefault("jti", secrets.token_hex(16))
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
 
 def decode_token(token: str) -> Optional[Dict[str, Any]]:
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            issuer=JWT_ISSUER,
+            audience=JWT_AUDIENCE,
+            options={"require": ["exp", "sub", "iat", "iss", "aud"]},
+        )
         return payload
     except Exception:
         return None

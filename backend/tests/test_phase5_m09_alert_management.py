@@ -115,14 +115,14 @@ def test_m09_notification_preferences_suppression_and_smtp_outbox(client: TestCl
     assert pref_put.status_code == 200
     assert pref_put.json()["email_enabled"] is True
 
-    # Suppression window prevents storm
+    # Suppression window prevents storm (at or above configured min_severity="High")
     n1 = send_notification(
         db_session,
         organization_id=org_id,
         user_id=user_id,
         title="Repeated Alert",
         message="First",
-        severity="Medium",
+        severity="High",
         dedup_key="storm-key-1",
         suppression_window_seconds=600,
     )
@@ -132,10 +132,11 @@ def test_m09_notification_preferences_suppression_and_smtp_outbox(client: TestCl
         user_id=user_id,
         title="Repeated Alert",
         message="Second",
-        severity="Medium",
+        severity="High",
         dedup_key="storm-key-1",
         suppression_window_seconds=600,
     )
+    assert n1 is not None and n2 is not None
     assert n1.id == n2.id
 
     # Optional SMTP TLS outbox delivery test (mocked SMTP, no real external traffic)
@@ -160,3 +161,40 @@ def test_m09_notification_preferences_suppression_and_smtp_outbox(client: TestCl
         db_session.refresh(n_crit)
         assert n_crit.delivery_status == "email_sent"
         assert mock_smtp.return_value.__enter__.return_value.starttls.called
+
+
+def test_m09_notification_preferences_enforce_severity_in_app_and_suppression(client: TestClient, db_session):
+    """NotificationPreference min_severity, in_app_enabled, and suppression_window_seconds are enforced."""
+    from backend.app.models.notifications import Notification
+
+    headers, org_id, user_id = _register_org(client, "m09_pref_enforce@defense.org", "OrgM09PrefEnforce")
+
+    # 1. min_severity="High" suppresses Low and Medium
+    r_put = client.put(
+        "/api/v1/notifications/preferences",
+        headers=headers,
+        json={"min_severity": "High", "in_app_enabled": True, "email_enabled": False, "suppression_window_seconds": 600},
+    )
+    assert r_put.status_code == 200
+
+    assert send_notification(db_session, organization_id=org_id, user_id=user_id, title="Low", message="m", severity="Low") is None
+    assert send_notification(db_session, organization_id=org_id, user_id=user_id, title="Med", message="m", severity="Medium") is None
+    assert db_session.query(Notification).filter(Notification.organization_id == org_id).count() == 0
+
+    # 2. Persisted suppression_window_seconds=600 is used even when caller omits suppression_window_seconds
+    n_hi_1 = send_notification(db_session, organization_id=org_id, user_id=user_id, title="High1", message="m1", severity="High", dedup_key="pref-k1")
+    n_hi_2 = send_notification(db_session, organization_id=org_id, user_id=user_id, title="High1", message="m2", severity="High", dedup_key="pref-k1")
+    assert n_hi_1 is not None and n_hi_2 is not None and n_hi_1.id == n_hi_2.id
+
+    # 3. in_app_enabled=False prevents creating in-app notifications
+    r_put2 = client.put(
+        "/api/v1/notifications/preferences",
+        headers=headers,
+        json={"min_severity": "Low", "in_app_enabled": False, "email_enabled": False, "suppression_window_seconds": 60},
+    )
+    assert r_put2.status_code == 200
+    n_suppressed_in_app = send_notification(
+        db_session, organization_id=org_id, user_id=user_id, title="CriticalMuted", message="m", severity="Critical", dedup_key="muted-in-app"
+    )
+    assert n_suppressed_in_app is None
+    assert db_session.query(Notification).filter(Notification.organization_id == org_id, Notification.title == "CriticalMuted").count() == 0

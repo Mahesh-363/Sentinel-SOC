@@ -6,9 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "build:verify": "node scripts/with-distdir.mjs .next-verify build",
+    "build:e2e": "node scripts/with-distdir.mjs .next-playwright build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --test src/lib/date.test.ts",
+    "test": "node --test src/lib/date.test.ts src/lib/stagingGate.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

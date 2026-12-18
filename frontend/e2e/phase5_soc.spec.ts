@@ -12,6 +12,7 @@ let tmpDir = '';
 
 test.describe('SENTINEL SOC — Phase 5 Real-API E2E Verification', () => {
   test.beforeAll(async () => {
+    test.setTimeout(90000);
     const repoRoot = path.resolve(process.cwd(), '..');
     const pythonExe = path.join(repoRoot, '.venv', 'Scripts', 'python.exe');
     const alembicExe = path.join(repoRoot, '.venv', 'Scripts', 'alembic.exe');
@@ -20,8 +21,9 @@ test.describe('SENTINEL SOC — Phase 5 Real-API E2E Verification', () => {
     const dbFile = path.join(tmpDir, 'phase5_e2e.db').replace(/\\/g, '/');
     const dbUrl = `sqlite:///${dbFile}`;
     const env = { ...process.env, DATABASE_URL: dbUrl };
+    const migEnv = { ...env, MIGRATION_DATABASE_URL: dbUrl };
 
-    const mig = spawnSync(alembicExe, ['upgrade', 'head'], { cwd: repoRoot, env, stdio: 'pipe' });
+    const mig = spawnSync(alembicExe, ['upgrade', 'head'], { cwd: repoRoot, env: migEnv, stdio: 'pipe' });
     if (mig.status !== 0) {
       throw new Error(`Alembic upgrade failed: ${mig.stderr?.toString()}`);
     }

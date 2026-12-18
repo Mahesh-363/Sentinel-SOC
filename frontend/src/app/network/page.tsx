@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { AppShell } from "../../components/layout/AppShell";
 import { fetchApi } from "../../lib/api";
 import { formatLocalDateTime } from "../../lib/date";
@@ -27,7 +28,8 @@ import {
   Ban,
 } from "lucide-react";
 
-export default function NetworkPage() {
+function NetworkContent() {
+  const searchParams = useSearchParams();
   const [subnets, setSubnets] = useState<any[]>([]);
   const [devices, setDevices] = useState<any[]>([]);
   const [coverage, setCoverage] = useState<any>(null);
@@ -100,6 +102,12 @@ export default function NetworkPage() {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (searchParams.get("action") === "scan") {
+      setScanModalOpen(true);
+    }
+  }, [searchParams]);
 
   const handleCreateSubnet = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -954,5 +962,13 @@ export default function NetworkPage() {
         />
       </div>
     </AppShell>
+  );
+}
+
+export default function NetworkPage() {
+  return (
+    <Suspense fallback={null}>
+      <NetworkContent />
+    </Suspense>
   );
 }

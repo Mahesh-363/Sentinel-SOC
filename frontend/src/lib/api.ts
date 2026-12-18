@@ -1,4 +1,4 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 
 export interface ApiResponse<T = any> {
   data?: T;
@@ -70,6 +70,7 @@ export async function fetchApi<T = any>(
 
   const res = await fetch(url, {
     cache: "no-store",
+    credentials: "same-origin",
     ...fetchOptions,
     headers,
   });

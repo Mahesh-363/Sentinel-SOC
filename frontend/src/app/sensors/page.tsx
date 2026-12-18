@@ -467,7 +467,7 @@ python install.py --uninstall    # Remove all sensor files cleanly`}
                   <div>
                     <label className="block font-medium text-slate-300 mb-1">Run on target host at standard user level:</label>
                     <div className="p-2.5 rounded bg-white/[0.04] border border-white/[0.09] font-mono text-[11px] text-sky-300 break-all select-all">
-                      python install.py --install-user --enroll {generatedToken} --server {window.location.origin.replace(":3000", ":8000")}
+                      python install.py --install-user --enroll {generatedToken} --server {serverBase}
                     </div>
                   </div>
 

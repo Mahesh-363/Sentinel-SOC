@@ -5,12 +5,14 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import EmailStr, TypeAdapter, ValidationError
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.app.api.v1.auth_mfa import mfa_router
 from backend.app.api.v1.auth_security import get_user_org_summaries, security_router
 from backend.app.core.audit import get_client_ip, record_audit_log
 from backend.app.core.auth_service import (
+    create_mfa_challenge_token,
     create_user_session,
     enforce_login_rate_limit,
     enforce_registration_rate_limit,
@@ -20,6 +22,7 @@ from backend.app.core.auth_service import (
 from backend.app.config import settings
 from backend.app.core.dependencies import get_current_user
 from backend.app.core.detection_engine import seed_default_detection_rules
+from backend.app.core.rls_context import is_rls_enforced, set_rls_context
 from backend.app.core.mfa_service import (
     clear_pending_mfa,
     enforce_mfa_rate_limit,
@@ -66,7 +69,15 @@ def register(payload: UserRegister, request: Request, db: Session = Depends(get_
         )
 
     clean_email = payload.email.lower().strip()
-    if db.query(User).filter(User.email == clean_email).first():
+    rls_on = is_rls_enforced(db)
+    if rls_on:
+        existing_row = db.execute(
+            text("SELECT id FROM public.auth_check_user_exists(:email)"),
+            {"email": clean_email},
+        ).fetchone()
+    else:
+        existing_row = db.query(User).filter(User.email == clean_email).first()
+    if existing_row:
         record_audit_log(
             db,
             action="REGISTRATION_DUPLICATE_ATTEMPT",
@@ -84,29 +95,71 @@ def register(payload: UserRegister, request: Request, db: Session = Depends(get_
     if acct_type not in ("individual", "organization"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="account_type must be 'individual' or 'organization'")
 
-    is_admin = db.query(User).count() == 0
-    user = User(
-        email=clean_email,
-        hashed_password=hash_password(payload.password),
-        full_name=payload.full_name.strip(),
-        account_type=acct_type,
-        is_active=True,
-        is_platform_admin=is_admin,
-    )
-    db.add(user)
-    db.flush()
+    if rls_on:
+        new_uid = db.execute(
+            text("SELECT public.auth_register_user(:email, :hpw, :fn, :at, false)"),
+            {
+                "email": clean_email,
+                "hpw": hash_password(payload.password),
+                "fn": payload.full_name.strip(),
+                "at": acct_type,
+            },
+        ).scalar_one()
+        set_rls_context(db, user_id=new_uid, apply_now=True)
+        user = db.query(User).filter(User.id == new_uid).first()
+    else:
+        is_admin = db.query(User).count() == 0
+        user = User(
+            email=clean_email,
+            hashed_password=hash_password(payload.password),
+            full_name=payload.full_name.strip(),
+            account_type=acct_type,
+            is_active=True,
+            is_platform_admin=is_admin,
+        )
+        db.add(user)
+        db.flush()
 
     primary_org_id: Optional[str] = None
     if payload.invite_token:
-        invite = db.query(OrganizationInvite).filter(
-            OrganizationInvite.token_hash == hash_token(payload.invite_token.strip()),
-            OrganizationInvite.status == "pending",
-        ).first()
-        if not invite or invite.expires_at <= datetime.utcnow() or invite.email.lower() != clean_email:
+        inv_hash = hash_token(payload.invite_token.strip())
+        now_inv = datetime.utcnow()
+        if rls_on:
+            inv_row = db.execute(
+                text("SELECT id, organization_id, email, status, expires_at FROM public.org_lookup_invite_by_hash(:th)"),
+                {"th": inv_hash},
+            ).fetchone()
+            if not inv_row or inv_row[3] != "pending" or inv_row[4] <= now_inv or inv_row[2].lower() != clean_email:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid, expired, or mismatched invite token")
+            set_rls_context(db, org_id=inv_row[1], user_id=user.id, apply_now=True)
+        invite = (
+            db.query(OrganizationInvite)
+            .filter(
+                OrganizationInvite.token_hash == inv_hash,
+                OrganizationInvite.status == "pending",
+            )
+            .with_for_update()
+            .first()
+        )
+        if not invite or invite.expires_at <= now_inv or invite.email.lower() != clean_email:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid, expired, or mismatched invite token")
+        claimed_inv = (
+            db.query(OrganizationInvite)
+            .filter(
+                OrganizationInvite.id == invite.id,
+                OrganizationInvite.organization_id == invite.organization_id,
+                OrganizationInvite.status == "pending",
+                OrganizationInvite.expires_at > now_inv,
+            )
+            .update(
+                {OrganizationInvite.status: "accepted", OrganizationInvite.accepted_at: now_inv},
+                synchronize_session=False,
+            )
+        )
+        if claimed_inv != 1:
+            db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid, expired, or mismatched invite token")
         db.add(OrganizationMembership(user_id=user.id, organization_id=invite.organization_id, role=invite.role))
-        invite.status = "accepted"
-        invite.accepted_at = datetime.utcnow()
         primary_org_id = invite.organization_id
         record_audit_log(
             db,
@@ -126,12 +179,16 @@ def register(payload: UserRegister, request: Request, db: Session = Depends(get_
             else (payload.organization_name or f"{user.full_name}'s Org")
         )
         slug = re.sub(r"[^a-z0-9]+", "-", org_name.lower()).strip("-") or f"org-{user.id[:8]}"
-        if db.query(Organization).filter(Organization.slug == slug).first():
+        if not rls_on and db.query(Organization).filter(Organization.slug == slug).first():
+            slug = f"{slug}-{user.id[:4]}"
+        elif rls_on:
             slug = f"{slug}-{user.id[:4]}"
 
         org = Organization(name=org_name, slug=slug, account_type=acct_type, demo_mode_enabled=False, is_active=True)
         db.add(org)
         db.flush()
+        if rls_on:
+            set_rls_context(db, org_id=org.id, user_id=user.id, apply_now=True)
         db.add(OrganizationMembership(user_id=user.id, organization_id=org.id, role="Organization Owner"))
         seed_default_detection_rules(db, org.id)
         primary_org_id = org.id
@@ -198,11 +255,23 @@ async def login(request: Request, response: Response, db: Session = Depends(get_
     client_ip = get_client_ip(request)
     enforce_login_rate_limit(db, validated_email, client_ip)
 
-    user = db.query(User).filter(User.email == validated_email).first()
-    if not user or not verify_password(raw_password, user.hashed_password):
-        record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=False, reason="Incorrect email or password", user=user)
-        db.commit()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password", headers={"WWW-Authenticate": "Bearer"})
+    if is_rls_enforced(db):
+        u_row = db.execute(
+            text("SELECT id, hashed_password, is_active FROM public.auth_lookup_user_for_login(:email)"),
+            {"email": validated_email},
+        ).fetchone()
+        if not u_row or not verify_password(raw_password, u_row[1]):
+            record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=False, reason="Incorrect email or password", user=None)
+            db.commit()
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password", headers={"WWW-Authenticate": "Bearer"})
+        set_rls_context(db, user_id=u_row[0], apply_now=True)
+        user = db.query(User).filter(User.id == u_row[0]).first()
+    else:
+        user = db.query(User).filter(User.email == validated_email).first()
+        if not user or not verify_password(raw_password, user.hashed_password):
+            record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=False, reason="Incorrect email or password", user=user)
+            db.commit()
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password", headers={"WWW-Authenticate": "Bearer"})
 
     if not user.is_active:
         record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=False, reason="Deactivated account", user=user)
@@ -211,10 +280,13 @@ async def login(request: Request, response: Response, db: Session = Depends(get_
 
     org_list = get_user_org_summaries(db, user.id)
     first_org_id = org_list[0]["id"] if org_list else None
+    if first_org_id and is_rls_enforced(db):
+        set_rls_context(db, org_id=first_org_id, apply_now=True)
 
     if user.mfa_enabled:
         if not raw_mfa_code:
-            challenge = create_access_token({"sub": user.id, "purpose": "mfa_login_challenge"}, expires_delta=timedelta(minutes=5))
+            challenge = create_mfa_challenge_token(db, user, request=request, expires_minutes=5)
+            db.commit()
             return TokenResponse(
                 access_token="",
                 user_id=user.id,
@@ -229,7 +301,9 @@ async def login(request: Request, response: Response, db: Session = Depends(get_
                 organizations=org_list,
             )
         enforce_mfa_rate_limit(db, user, action="login_verify", ip_address=client_ip, organization_id=first_org_id)
-        ok, err_reason, err_status, err_audit = verify_user_mfa_with_status(user, str(raw_mfa_code), allow_backup=True)
+        ok, err_reason, err_status, err_audit = verify_user_mfa_with_status(
+            user, str(raw_mfa_code), allow_backup=True, db=db
+        )
         if not ok:
             record_login_attempt(db, email=validated_email, ip_address=client_ip, succeeded=False, reason=err_reason or "Invalid MFA code", user=user, organization_id=first_org_id)
             fail_mfa_verification(

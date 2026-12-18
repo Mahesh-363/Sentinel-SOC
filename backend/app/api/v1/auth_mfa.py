@@ -9,7 +9,11 @@ from sqlalchemy.orm import Session
 from backend.app.api.v1.auth_security import get_user_org_summaries
 from backend.app.config import settings
 from backend.app.core.audit import get_client_ip, record_audit_log
-from backend.app.core.auth_service import create_user_session
+from backend.app.core.auth_service import (
+    consume_mfa_challenge_token,
+    create_user_session,
+    validate_mfa_challenge_token,
+)
 from backend.app.core.crypto import (
     build_totp_uri,
     encrypt_secret,
@@ -51,28 +55,34 @@ def verify_mfa_login(
     db: Session = Depends(get_db),
 ):
     set_no_store_headers(response)
-    decoded = decode_token(payload.challenge_token)
-    if not decoded or decoded.get("purpose") != "mfa_login_challenge" or "sub" not in decoded:
+    validated = validate_mfa_challenge_token(db, payload.challenge_token)
+    if not validated:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired MFA challenge token",
             headers=MFA_NO_STORE_HEADERS,
         )
-    user = db.query(User).filter(User.id == decoded["sub"], User.is_active == True).first()
-    if not user or not user.mfa_enabled:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MFA code", headers=MFA_NO_STORE_HEADERS)
+    user, challenge_id = validated
 
     client_ip = get_client_ip(request)
     org_list = get_user_org_summaries(db, user.id)
     first_org_id = org_list[0]["id"] if org_list else None
     enforce_mfa_rate_limit(db, user, action="login_verify", ip_address=client_ip, organization_id=first_org_id)
 
-    ok, err_reason, err_status, err_audit = verify_user_mfa_with_status(user, payload.code, allow_backup=True)
+    ok, err_reason, err_status, err_audit = verify_user_mfa_with_status(user, payload.code, allow_backup=True, db=db)
     if not ok:
         fail_mfa_verification(
             db, user=user, action="login_verify", ip_address=client_ip,
             reason=err_reason or "Invalid MFA code", status_code=err_status,
             organization_id=first_org_id, audit_action=err_audit,
+        )
+
+    if not consume_mfa_challenge_token(db, payload.challenge_token, user.id, challenge_id):
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired MFA challenge token",
+            headers=MFA_NO_STORE_HEADERS,
         )
 
     record_mfa_attempt(
@@ -297,7 +307,7 @@ def disable_mfa(
             organization_id=first_org_id, audit_action="MFA_VERIFY_FAILED",
         )
     if user.mfa_enabled:
-        ok, err_reason, err_status, err_audit = verify_user_mfa_with_status(user, payload.code, allow_backup=True)
+        ok, err_reason, err_status, err_audit = verify_user_mfa_with_status(user, payload.code, allow_backup=True, db=db)
         if not ok:
             fail_mfa_verification(
                 db, user=user, action="reauth_verify", ip_address=client_ip,

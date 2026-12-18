@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import List, NoReturn, Optional, Tuple
 
 from fastapi import HTTPException, Response, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from backend.app.config import settings
 from backend.app.core.audit import record_audit_log
@@ -148,17 +148,34 @@ def fail_mfa_verification(
     )
 
 
-def _consume_backup_code_if_valid(user: User, candidate: str) -> bool:
-    if not candidate or not user.mfa_backup_codes_hash:
+def _consume_backup_code_if_valid(
+    user: User, candidate: str, db: Optional[Session] = None
+) -> bool:
+    if not candidate:
         return False
+    session = db or object_session(user)
+    if session is None:
+        raise RuntimeError("Active SQLAlchemy Session is required for atomic backup-code consumption")
+
     digest = hashlib.sha256(candidate.upper().encode("utf-8")).hexdigest()
+    locked_user = (
+        session.query(User)
+        .filter(User.id == user.id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    if not locked_user or not locked_user.mfa_backup_codes_hash:
+        return False
+
     try:
-        stored = json.loads(user.mfa_backup_codes_hash)
+        stored = json.loads(locked_user.mfa_backup_codes_hash)
     except Exception:
         return False
     if isinstance(stored, list) and digest in stored:
         stored.remove(digest)
-        user.mfa_backup_codes_hash = json.dumps(stored)
+        locked_user.mfa_backup_codes_hash = json.dumps(stored)
+        session.flush()
         return True
     return False
 
@@ -168,15 +185,20 @@ def verify_user_mfa_with_status(
     raw_code: Optional[str],
     *,
     allow_backup: bool = True,
+    db: Optional[Session] = None,
 ) -> Tuple[bool, Optional[str], int, str]:
     """Verify TOTP or backup code, returning (ok, reason, http_status, audit_action) cleanly."""
     candidate = (raw_code or "").strip()
     if not candidate or not user.mfa_secret:
         return False, "Missing or unconfigured MFA verification code", status.HTTP_401_UNAUTHORIZED, "MFA_VERIFY_FAILED"
 
-    # Check hashed single-use backup codes first so key mismatch never locks out users with backup codes
-    if allow_backup and _consume_backup_code_if_valid(user, candidate):
-        return True, None, status.HTTP_200_OK, "MFA_LOGIN_VERIFIED"
+    if allow_backup:
+        session = db or object_session(user)
+        if session is None:
+            raise RuntimeError("Active SQLAlchemy Session is required when allow_backup=True")
+        # Check hashed single-use backup codes first so key mismatch never locks out users with backup codes
+        if _consume_backup_code_if_valid(user, candidate, db=session):
+            return True, None, status.HTTP_200_OK, "MFA_LOGIN_VERIFIED"
 
     try:
         secret = decrypt_secret(user.mfa_secret)
@@ -207,9 +229,10 @@ def verify_user_totp_or_backup(
     raw_code: Optional[str],
     *,
     allow_backup: bool = True,
+    db: Optional[Session] = None,
 ) -> Tuple[bool, Optional[str]]:
     """Backwards-compatible wrapper returning (ok, reason)."""
-    ok, reason, _, _ = verify_user_mfa_with_status(user, raw_code, allow_backup=allow_backup)
+    ok, reason, _, _ = verify_user_mfa_with_status(user, raw_code, allow_backup=allow_backup, db=db)
     return ok, reason
 
 

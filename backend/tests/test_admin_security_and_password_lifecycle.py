@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import Settings
 from backend.app.models.auth import User
-from backend.app.core.security import hash_password, verify_password, create_access_token
+from backend.app.core.auth_service import create_user_session
+from backend.app.core.security import hash_password, verify_password
 
 
 def test_production_fails_when_admin_password_missing():
@@ -168,7 +169,8 @@ def test_password_change_rejects_incorrect_current_password(client: TestClient, 
     db_session.add(user)
     db_session.commit()
 
-    token = create_access_token({"sub": user.id, "email": user.email})
+    _, token = create_user_session(db_session, user)
+    db_session.commit()
     headers = {"Authorization": f"Bearer {token}"}
 
     res = client.post("/api/v1/auth/change-password", headers=headers, json={
@@ -194,7 +196,8 @@ def test_password_change_rejects_short_or_identical_password(client: TestClient,
     db_session.add(user)
     db_session.commit()
 
-    token = create_access_token({"sub": user.id, "email": user.email})
+    _, token = create_user_session(db_session, user)
+    db_session.commit()
     headers = {"Authorization": f"Bearer {token}"}
 
     # Too short (< 12 chars)
@@ -231,7 +234,8 @@ def test_password_change_success_updates_hash_and_clears_flag(client: TestClient
     db_session.add(user)
     db_session.commit()
 
-    token = create_access_token({"sub": user.id, "email": user.email})
+    _, token = create_user_session(db_session, user)
+    db_session.commit()
     headers = {"Authorization": f"Bearer {token}"}
 
     res = client.post("/api/v1/auth/change-password", headers=headers, json={

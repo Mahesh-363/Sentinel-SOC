@@ -68,6 +68,7 @@ def create_asset(
         public_ip=payload.public_ip,
         health_status="online",
         risk_level="Low",
+        is_demo=org.demo_mode_enabled,
         last_seen=datetime.utcnow()
     )
     db.add(asset)
@@ -83,7 +84,8 @@ def get_asset(
 ):
     asset = db.query(Asset).filter(
         Asset.id == asset_id,
-        Asset.organization_id == org.id
+        Asset.organization_id == org.id,
+        Asset.is_demo == org.demo_mode_enabled,
     ).first()
     if not asset:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
@@ -102,7 +104,8 @@ def get_asset_risk_breakdown(
 ):
     asset = db.query(Asset).filter(
         Asset.id == asset_id,
-        Asset.organization_id == org.id
+        Asset.organization_id == org.id,
+        Asset.is_demo == org.demo_mode_enabled,
     ).first()
     if not asset:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
@@ -123,7 +126,8 @@ def update_asset(
 ):
     asset = db.query(Asset).filter(
         Asset.id == asset_id,
-        Asset.organization_id == org.id
+        Asset.organization_id == org.id,
+        Asset.is_demo == org.demo_mode_enabled,
     ).first()
     if not asset:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
@@ -146,7 +150,8 @@ def delete_asset(
 ):
     asset = db.query(Asset).filter(
         Asset.id == asset_id,
-        Asset.organization_id == org.id
+        Asset.organization_id == org.id,
+        Asset.is_demo == org.demo_mode_enabled,
     ).first()
     if not asset:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")

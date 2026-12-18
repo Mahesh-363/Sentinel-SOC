@@ -1,18 +1,26 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import {
+  STAGING_GATE_COOKIE_NAME,
+  STAGING_GATE_TTL_MS,
+  createStagingGateCookieValue,
+  deriveStagingGateSecret,
+  evaluateStagingAccess,
+} from "@/lib/stagingGate";
 
-function constantTimeEqual(a: string, b: string): boolean {
-  const maxLen = Math.max(a.length, b.length);
-  let mismatch = a.length ^ b.length;
-  for (let i = 0; i < maxLen; i += 1) {
-    const ca = i < a.length ? a.charCodeAt(i) : 0;
-    const cb = i < b.length ? b.charCodeAt(i) : 0;
-    mismatch |= ca ^ cb;
+function unauthorizedResponse(isApiRoute: boolean): NextResponse {
+  if (isApiRoute) {
+    return NextResponse.json(
+      { detail: "Authentication required for private staging." },
+      {
+        status: 401,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Robots-Tag": "noindex, nofollow",
+        },
+      }
+    );
   }
-  return mismatch === 0;
-}
-
-function unauthorizedResponse(): NextResponse {
   return new NextResponse("Authentication required for private staging.", {
     status: 401,
     headers: {
@@ -23,41 +31,53 @@ function unauthorizedResponse(): NextResponse {
   });
 }
 
-export function middleware(request: NextRequest) {
-  if (process.env.STAGING_ACCESS_PROTECTION_ENABLED !== "true") {
+export async function middleware(request: NextRequest) {
+  const protectionEnabled = process.env.STAGING_ACCESS_PROTECTION_ENABLED === "true";
+  if (!protectionEnabled) {
     return NextResponse.next();
   }
 
   const expectedUser = process.env.STAGING_BASIC_AUTH_USER || "";
   const expectedPass = process.env.STAGING_BASIC_AUTH_PASSWORD || "";
-  if (!expectedUser || !expectedPass) {
+  const stagingToken = process.env.STAGING_ACCESS_TOKEN || "";
+  const isApiRoute = request.nextUrl.pathname.startsWith("/api/v1/");
+
+  const decision = await evaluateStagingAccess({
+    authHeader: request.headers.get("authorization"),
+    cookieValue: request.cookies.get(STAGING_GATE_COOKIE_NAME)?.value,
+    protectionEnabled,
+    expectedUser,
+    expectedPass,
+    stagingToken,
+  });
+
+  if (decision.misconfigured) {
     return new NextResponse("Staging access protection is misconfigured.", {
       status: 503,
       headers: { "Cache-Control": "no-store" },
     });
   }
 
-  const authHeader = request.headers.get("authorization") || "";
-  if (!authHeader.startsWith("Basic ")) {
-    return unauthorizedResponse();
+  if (!decision.allowed) {
+    return unauthorizedResponse(isApiRoute);
   }
 
-  try {
-    const decoded = atob(authHeader.slice(6).trim());
-    const separator = decoded.indexOf(":");
-    if (separator === -1) {
-      return unauthorizedResponse();
-    }
-    const user = decoded.slice(0, separator);
-    const pass = decoded.slice(separator + 1);
-    if (!constantTimeEqual(user, expectedUser) || !constantTimeEqual(pass, expectedPass)) {
-      return unauthorizedResponse();
-    }
-  } catch {
-    return unauthorizedResponse();
+  const response = NextResponse.next();
+  if (decision.setGateCookie) {
+    const secret = deriveStagingGateSecret(expectedUser, expectedPass, stagingToken);
+    const cookieVal = await createStagingGateCookieValue(secret);
+    response.cookies.set({
+      name: STAGING_GATE_COOKIE_NAME,
+      value: cookieVal,
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      secure: request.nextUrl.protocol === "https:",
+      maxAge: Math.floor(STAGING_GATE_TTL_MS / 1000),
+    });
   }
 
-  return NextResponse.next();
+  return response;
 }
 
 export const config = {

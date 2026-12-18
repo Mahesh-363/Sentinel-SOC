@@ -258,7 +258,7 @@ export default function HomePage() {
             <div className="flex items-center gap-1.5 text-[11px]">
               <FileText className="w-3.5 h-3.5 text-slate-400" />
               <span>
-                Legal &amp; compliance pages are draft templates pending formal review prior to public commercial launch. Contact: [OWNER: insert contact email here — do not use this placeholder in production].
+                Operator deployment notice: security and legal contact details must be configured and approved by the deploying organization administrator prior to public commercial release.
               </span>
             </div>
           </div>

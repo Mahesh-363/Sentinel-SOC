@@ -13,6 +13,20 @@ from backend.app.models.notifications import Notification, NotificationPreferenc
 logger = logging.getLogger("sentinel.notifications")
 
 
+_SEVERITY_RANK = {
+    "informational": 0,
+    "info": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "critical": 4,
+}
+
+
+def _severity_rank(value: Optional[str]) -> int:
+    return _SEVERITY_RANK.get((value or "medium").strip().lower(), 2)
+
+
 def send_notification(
     db: Session,
     organization_id: str,
@@ -24,14 +38,57 @@ def send_notification(
     user_id: Optional[str] = None,
     dedup_key: Optional[str] = None,
     suppression_window_seconds: int = 300,
-) -> Notification:
+) -> Optional[Notification]:
     """
-    Create an in-app notification (with optional storm suppression) and queue optional
-    SMTP TLS delivery via the durable outbox when explicitly enabled.
+    Create an in-app notification (enforcing NotificationPreference min_severity,
+    in_app_enabled, and suppression_window_seconds) and queue optional SMTP TLS
+    delivery via the durable outbox when explicitly enabled.
     """
     now = datetime.utcnow()
-    if dedup_key and suppression_window_seconds > 0:
-        cutoff = now - timedelta(seconds=suppression_window_seconds)
+    sev_rank = _severity_rank(severity)
+
+    in_app_enabled = True
+    effective_suppression = suppression_window_seconds
+    eligible_email_prefs = []
+
+    if user_id:
+        user_pref = (
+            db.query(NotificationPreference)
+            .filter(
+                NotificationPreference.organization_id == organization_id,
+                NotificationPreference.user_id == user_id,
+            )
+            .first()
+        )
+        if user_pref is not None:
+            if sev_rank < _severity_rank(user_pref.min_severity):
+                return None
+            in_app_enabled = bool(user_pref.in_app_enabled)
+            effective_suppression = int(user_pref.suppression_window_seconds)
+            if user_pref.email_enabled and user_pref.recipient_email:
+                eligible_email_prefs = [user_pref]
+    else:
+        org_prefs = (
+            db.query(NotificationPreference)
+            .filter(NotificationPreference.organization_id == organization_id)
+            .all()
+        )
+        if org_prefs:
+            in_app_prefs = [
+                p for p in org_prefs if p.in_app_enabled and sev_rank >= _severity_rank(p.min_severity)
+            ]
+            eligible_email_prefs = [
+                p
+                for p in org_prefs
+                if p.email_enabled and p.recipient_email and sev_rank >= _severity_rank(p.min_severity)
+            ]
+            in_app_enabled = len(in_app_prefs) > 0
+            if not in_app_enabled and not eligible_email_prefs:
+                return None
+            effective_suppression = max(int(p.suppression_window_seconds) for p in org_prefs)
+
+    if dedup_key and effective_suppression > 0:
+        cutoff = now - timedelta(seconds=effective_suppression)
         suppressed = (
             db.query(Notification)
             .filter(
@@ -44,6 +101,37 @@ def send_notification(
         )
         if suppressed:
             return suppressed
+
+    email_enabled = bool(getattr(settings, "EMAIL_ENABLED", False))
+    smtp_host = getattr(settings, "SMTP_HOST", None)
+    should_queue_email = bool(
+        email_enabled
+        and smtp_host
+        and eligible_email_prefs
+        and sev_rank >= _severity_rank("High")
+    )
+
+    if not in_app_enabled:
+        if should_queue_email:
+            from backend.app.core.worker import enqueue_outbox_job, publish_outbox_hint
+
+            job = enqueue_outbox_job(
+                db,
+                organization_id=organization_id,
+                is_demo=False,
+                job_type="send_email_notification",
+                payload={
+                    "notification_id": None,
+                    "recipients": [p.recipient_email for p in eligible_email_prefs],
+                    "subject": f"[Sentinel SOC {severity}] {title[:120]}",
+                    "body": message,
+                },
+                dedup_key=f"email:{dedup_key}" if dedup_key else None,
+                max_attempts=3,
+            )
+            db.commit()
+            publish_outbox_hint(job.id)
+        return None
 
     notif = Notification(
         organization_id=organization_id,
@@ -61,38 +149,28 @@ def send_notification(
     db.add(notif)
     db.flush()
 
-    email_enabled = bool(getattr(settings, "EMAIL_ENABLED", False))
-    smtp_host = getattr(settings, "SMTP_HOST", None)
-    if severity in ("High", "Critical") and email_enabled and smtp_host:
-        pref_q = db.query(NotificationPreference).filter(
-            NotificationPreference.organization_id == organization_id,
-            NotificationPreference.email_enabled == True,
-        )
-        if user_id:
-            pref_q = pref_q.filter(NotificationPreference.user_id == user_id)
-        prefs = [p for p in pref_q.all() if p.recipient_email]
-        if prefs:
-            from backend.app.core.worker import enqueue_outbox_job, publish_outbox_hint
+    if should_queue_email:
+        from backend.app.core.worker import enqueue_outbox_job, publish_outbox_hint
 
-            notif.delivery_status = "email_queued"
-            job = enqueue_outbox_job(
-                db,
-                organization_id=organization_id,
-                is_demo=False,
-                job_type="send_email_notification",
-                payload={
-                    "notification_id": notif.id,
-                    "recipients": [p.recipient_email for p in prefs],
-                    "subject": f"[Sentinel SOC {severity}] {title[:120]}",
-                    "body": message,
-                },
-                dedup_key=f"email:{notif.id}",
-                max_attempts=3,
-            )
-            db.commit()
-            db.refresh(notif)
-            publish_outbox_hint(job.id)
-            return notif
+        notif.delivery_status = "email_queued"
+        job = enqueue_outbox_job(
+            db,
+            organization_id=organization_id,
+            is_demo=False,
+            job_type="send_email_notification",
+            payload={
+                "notification_id": notif.id,
+                "recipients": [p.recipient_email for p in eligible_email_prefs],
+                "subject": f"[Sentinel SOC {severity}] {title[:120]}",
+                "body": message,
+            },
+            dedup_key=f"email:{notif.id}",
+            max_attempts=3,
+        )
+        db.commit()
+        db.refresh(notif)
+        publish_outbox_hint(job.id)
+        return notif
 
     db.commit()
     db.refresh(notif)
@@ -105,7 +183,16 @@ def deliver_email_outbox_job(db: Session, job: Any, payload: Dict[str, Any]) -> 
     Never logs SMTP passwords, tokens, or credentials.
     """
     notif_id = payload.get("notification_id")
-    notif = db.query(Notification).filter(Notification.id == notif_id).first() if notif_id else None
+    notif = (
+        db.query(Notification)
+        .filter(
+            Notification.id == notif_id,
+            Notification.organization_id == job.organization_id,
+        )
+        .first()
+        if notif_id
+        else None
+    )
 
     smtp_host = getattr(settings, "SMTP_HOST", None)
     smtp_port = int(getattr(settings, "SMTP_PORT", 587) or 587)

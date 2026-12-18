@@ -10,6 +10,7 @@ from backend.app.core.datetime_utils import serialize_utc_datetime
 from backend.app.core.audit import get_client_ip, record_audit_log
 from backend.app.core.security import generate_enrollment_token, generate_sensor_api_key, hash_token
 from backend.app.core.dependencies import get_current_org, get_current_user, require_role, get_sensor_by_key
+from backend.app.core.rls_context import is_rls_enforced, set_rls_context
 from backend.app.core.detection_engine import run_detection_pipeline_for_event
 from backend.app.core.ip_utils import classify_ip
 from backend.app.core.sensor_control import issue_sensor_control_grant, reconcile_sensor_monitoring_status
@@ -113,6 +114,13 @@ def generate_token(
     db: Session = Depends(get_db)
 ):
     clean_name = payload.name.strip()
+    if payload.asset_id:
+        asset = db.query(Asset).filter(
+            Asset.id == payload.asset_id,
+            Asset.organization_id == org.id,
+        ).first()
+        if not asset:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
     token = generate_enrollment_token()
     if payload.ttl_minutes is not None:
         clamped_mins = max(5, min(10080, payload.ttl_minutes))
@@ -249,33 +257,132 @@ def enroll_sensor(
     db: Session = Depends(get_db)
 ):
     """
-    Sensor enrollment handshake:
-    1. Validates single-use enrollment token and expiration.
-    2. Provisions unique sensor API key and hashes it.
-    3. Automatically creates or associates the host Asset record.
-    4. Marks enrollment token as used and activates sensor.
+    Sensor enrollment handshake (concurrency-safe, atomically single-use):
+    1. Validates single-use enrollment token, sensor status, org status, and expiration.
+    2. Locks the sensor row and atomically claims the token (`is_token_used=False -> True`).
+    3. Provisions unique sensor API key and hashes it.
+    4. Automatically creates or associates the host Asset record inside the same transaction.
     """
-    sensor = db.query(Sensor).filter(
-        Sensor.enrollment_token == payload.enrollment_token.strip(),
-        Sensor.is_token_used == False
-    ).first()
-    
-    if not sensor:
+    clean_enroll_tok = (payload.enrollment_token or "").strip()
+    if not clean_enroll_tok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or already used sensor enrollment token"
+            detail="Invalid or already used sensor enrollment token",
         )
-        
-    if sensor.token_expires_at and sensor.token_expires_at < datetime.utcnow():
+
+    requested_org_id = (request.headers.get("X-Organization-Id") or "").strip() or None
+
+    if is_rls_enforced(db):
+        from sqlalchemy import text as sa_text
+        s_row = db.execute(
+            sa_text("SELECT sensor_id, organization_id, is_token_used, status FROM public.sensor_lookup_by_enrollment_token(:tok)"),
+            {"tok": clean_enroll_tok},
+        ).fetchone()
+        if not s_row or bool(s_row[2]):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or already used sensor enrollment token",
+            )
+        if s_row[3] == "Revoked":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Sensor has been revoked and cannot be enrolled",
+            )
+        if requested_org_id and requested_org_id != s_row[1]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Enrollment token does not belong to the requested organization",
+            )
+        set_rls_context(db, org_id=s_row[1], apply_now=True)
+
+    sensor = (
+        db.query(Sensor)
+        .filter(Sensor.enrollment_token == clean_enroll_tok)
+        .with_for_update()
+        .first()
+    )
+
+    if not sensor or sensor.is_token_used:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or already used sensor enrollment token",
+        )
+
+    if sensor.status == "Revoked":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sensor has been revoked and cannot be enrolled",
+        )
+
+    if requested_org_id and requested_org_id != sensor.organization_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrollment token does not belong to the requested organization",
+        )
+
+    org = db.query(Organization).filter(
+        Organization.id == sensor.organization_id,
+        Organization.is_active == True,
+    ).first()
+    if not org:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization is inactive or unavailable",
+        )
+
+    now = datetime.utcnow()
+    if sensor.token_expires_at and sensor.token_expires_at < now:
         sensor.status = "Error"
         sensor.error_message = "Enrollment token expired"
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sensor enrollment token has expired. Please generate a new token."
+            detail="Sensor enrollment token has expired. Please generate a new token.",
         )
 
-    # Automatically create or link Asset
+    # Generate persistent API key and atomically claim the single-use enrollment token
+    raw_api_key = generate_sensor_api_key()
+    key_hash = hash_token(raw_api_key)
+    claimed_rows = (
+        db.query(Sensor)
+        .filter(
+            Sensor.id == sensor.id,
+            Sensor.organization_id == sensor.organization_id,
+            Sensor.enrollment_token == clean_enroll_tok,
+            Sensor.is_token_used == False,
+            Sensor.status != "Revoked",
+        )
+        .update(
+            {
+                Sensor.api_key_hash: key_hash,
+                Sensor.is_token_used: True,
+                Sensor.enrollment_token: None,
+                Sensor.version: payload.sensor_version or sensor.version or "2.0.0",
+                Sensor.desired_version: sensor.desired_version or settings.SENSOR_LATEST_VERSION,
+                Sensor.status: "Online",
+                Sensor.capabilities: json.dumps(payload.capabilities or {
+                    "system_metrics": "Available",
+                    "connections": "Available",
+                    "security_logs": "Pending",
+                    "host_posture": "Available",
+                    "device_discovery": "Available",
+                }),
+                Sensor.last_heartbeat: now,
+                Sensor.updated_at: now,
+            },
+            synchronize_session=False,
+        )
+    )
+    if claimed_rows != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or already used sensor enrollment token",
+        )
+
+    db.refresh(sensor)
+
+    # Automatically create or link Asset inside the same transaction
     client_ip = request.client.host if request.client else None
     if not sensor.asset_id:
         asset = Asset(
@@ -287,31 +394,14 @@ def enroll_sensor(
             public_ip=client_ip,
             health_status="online",
             risk_level="Low",
-            last_seen=datetime.utcnow()
+            last_seen=now,
         )
         db.add(asset)
         db.flush()
         sensor.asset_id = asset.id
 
-    # Generate persistent API key
-    raw_api_key = generate_sensor_api_key()
-    sensor.api_key_hash = hash_token(raw_api_key)
-    sensor.is_token_used = True
-    sensor.enrollment_token = None  # Clear token after single use
-    sensor.version = payload.sensor_version or sensor.version or "2.0.0"
-    sensor.desired_version = sensor.desired_version or settings.SENSOR_LATEST_VERSION
-    sensor.status = "Online"
-    sensor.capabilities = json.dumps(payload.capabilities or {
-        "system_metrics": "Available",
-        "connections": "Available",
-        "security_logs": "Pending",
-        "host_posture": "Available",
-        "device_discovery": "Available",
-    })
-    sensor.last_heartbeat = datetime.utcnow()
-    sensor.updated_at = datetime.utcnow()
-
     db.commit()
+    db.refresh(sensor)
 
     return SensorEnrollResponse(
         sensor_id=sensor.id,
@@ -343,7 +433,10 @@ def sensor_heartbeat(
 
     # Update linked asset
     if sensor.asset_id:
-        asset = db.query(Asset).filter(Asset.id == sensor.asset_id).first()
+        asset = db.query(Asset).filter(
+            Asset.id == sensor.asset_id,
+            Asset.organization_id == sensor.organization_id,
+        ).first()
         if asset:
             asset.last_seen = now
             asset.health_status = "online"
@@ -356,6 +449,7 @@ def sensor_heartbeat(
 
     active_cmds = db.query(SensorCommand).filter(
         SensorCommand.sensor_id == sensor.id,
+        SensorCommand.organization_id == sensor.organization_id,
         SensorCommand.status == "QUEUED"
     ).all()
 
@@ -711,7 +805,10 @@ def ingest_sensor_telemetry(
     sensor.last_telemetry_at = now
     sensor.updated_at = now
     if sensor.asset_id:
-        asset = db.query(Asset).filter(Asset.id == sensor.asset_id).first()
+        asset = db.query(Asset).filter(
+            Asset.id == sensor.asset_id,
+            Asset.organization_id == sensor.organization_id,
+        ).first()
         if asset:
             asset.last_seen = now
     db.commit()

@@ -6,13 +6,15 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.core.audit import get_client_ip, record_audit_log
 from backend.app.core.datetime_utils import serialize_utc_datetime
-from backend.app.core.dependencies import get_current_org, get_current_user, require_role
+from backend.app.core.dependencies import get_current_org, get_current_user, normalize_role, require_role
 from backend.app.core.detection_engine import seed_default_detection_rules
+from backend.app.core.rls_context import is_rls_enforced, set_rls_context
 from backend.app.core.security import hash_token
 from backend.app.database import get_db
 from backend.app.models.auth import Organization, OrganizationInvite, OrganizationMembership, User
@@ -50,6 +52,32 @@ def _validate_invite_role(role: str) -> str:
     return clean
 
 
+def _assert_can_assign_role(
+    db: Session,
+    actor_user: User,
+    org: Organization,
+    target_role: str,
+    existing_membership: OrganizationMembership | None = None,
+) -> None:
+    if actor_user.is_platform_admin:
+        return
+    actor_membership = db.query(OrganizationMembership).filter(
+        OrganizationMembership.user_id == actor_user.id,
+        OrganizationMembership.organization_id == org.id,
+    ).first()
+    actor_role = normalize_role(actor_membership.role if actor_membership else None)
+    if normalize_role(target_role) == "Owner" and actor_role != "Owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Organization Owners can invite or assign the Owner role.",
+        )
+    if existing_membership and normalize_role(existing_membership.role) == "Owner" and actor_role != "Owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Organization Owners can modify an Owner's role.",
+        )
+
+
 @router.get("", response_model=List[OrganizationOut])
 def list_organizations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.is_platform_admin:
@@ -73,6 +101,8 @@ def create_organization(payload: OrganizationCreate, request: Request, user: Use
     org = Organization(name=payload.name.strip(), slug=slug, account_type=acct_type, demo_mode_enabled=False, is_active=True)
     db.add(org)
     db.flush()
+    if is_rls_enforced(db):
+        set_rls_context(db, org_id=org.id, user_id=user.id, apply_now=True)
 
     db.add(OrganizationMembership(user_id=user.id, organization_id=org.id, role="Organization Owner"))
     seed_default_detection_rules(db, org.id)
@@ -106,6 +136,7 @@ def invite_member(
     db: Session = Depends(get_db),
 ):
     role = _validate_invite_role(payload.role)
+    _assert_can_assign_role(db, user, org, role)
     clean_email = payload.email.lower().strip()
     target_user = db.query(User).filter(User.email == clean_email).first()
     if not target_user:
@@ -118,6 +149,7 @@ def invite_member(
         OrganizationMembership.user_id == target_user.id,
         OrganizationMembership.organization_id == org.id,
     ).first()
+    _assert_can_assign_role(db, user, org, role, existing_membership=existing)
     if existing:
         old_role = existing.role
         existing.role = role
@@ -183,6 +215,7 @@ def create_organization_invite(
     db: Session = Depends(get_db),
 ):
     role = _validate_invite_role(payload.role)
+    _assert_can_assign_role(db, user, org, role)
     clean_email = payload.email.lower().strip()
     now = datetime.utcnow()
     raw_token = secrets.token_urlsafe(32)
@@ -231,13 +264,57 @@ def accept_organization_invite(
     db: Session = Depends(get_db),
 ):
     now = datetime.utcnow()
-    invite = db.query(OrganizationInvite).filter(
-        OrganizationInvite.token_hash == hash_token(payload.token.strip())
-    ).first()
+    inv_hash = hash_token((payload.token or "").strip())
+    if is_rls_enforced(db):
+        inv_row = db.execute(
+            text("SELECT id, organization_id, email, status, expires_at FROM public.org_lookup_invite_by_hash(:th)"),
+            {"th": inv_hash},
+        ).fetchone()
+        if not inv_row or inv_row[3] != "pending" or inv_row[4] <= now:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invite token is invalid or expired")
+        if inv_row[2].lower() != user.email.lower():
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This invite belongs to a different email address")
+        set_rls_context(db, org_id=inv_row[1], user_id=user.id, apply_now=True)
+
+    invite = (
+        db.query(OrganizationInvite)
+        .filter(OrganizationInvite.token_hash == inv_hash)
+        .with_for_update()
+        .first()
+    )
     if not invite or invite.status != "pending" or invite.expires_at <= now:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invite token is invalid or expired")
     if invite.email.lower() != user.email.lower():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This invite belongs to a different email address")
+    if (invite.role or "").strip() not in ALLOWED_INVITE_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invite specifies an unauthorized role")
+
+    org = db.query(Organization).filter(
+        Organization.id == invite.organization_id,
+        Organization.is_active == True,
+    ).first()
+    if not org:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization is inactive or unavailable")
+
+    claimed = (
+        db.query(OrganizationInvite)
+        .filter(
+            OrganizationInvite.id == invite.id,
+            OrganizationInvite.organization_id == invite.organization_id,
+            OrganizationInvite.status == "pending",
+            OrganizationInvite.expires_at > now,
+        )
+        .update(
+            {
+                OrganizationInvite.status: "accepted",
+                OrganizationInvite.accepted_at: now,
+            },
+            synchronize_session=False,
+        )
+    )
+    if claimed != 1:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invite token is invalid or expired")
 
     existing = db.query(OrganizationMembership).filter(
         OrganizationMembership.user_id == user.id,
@@ -248,8 +325,6 @@ def accept_organization_invite(
     else:
         db.add(OrganizationMembership(user_id=user.id, organization_id=invite.organization_id, role=invite.role))
 
-    invite.status = "accepted"
-    invite.accepted_at = now
     record_audit_log(
         db,
         action="ORG_INVITE_ACCEPTED",

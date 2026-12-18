@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { AppShell } from "../../components/layout/AppShell";
-import { fetchApi, fetchPaginatedApi } from "../../lib/api";
+import { API_BASE, fetchApi, fetchPaginatedApi } from "../../lib/api";
 import { PaginationControls } from "../../components/ui/PaginationControls";
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../lib/date";
 import {
@@ -232,7 +232,7 @@ export default function IncidentsPage() {
     if (!selectedIncident) return;
     const token = localStorage.getItem("sentinel_token");
     const orgId = localStorage.getItem("sentinel_active_org") || localStorage.getItem("sentinel_org_id");
-    const url = `${process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1"}/incidents/${selectedIncident.id}/export/csv`;
+    const url = `${API_BASE}/incidents/${selectedIncident.id}/export/csv`;
     
     // Download using bearer auth fetch
     fetch(url, {
@@ -241,7 +241,10 @@ export default function IncidentsPage() {
         "X-Organization-Id": orgId || ""
       }
     })
-      .then((res) => res.blob())
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      })
       .then((blob) => {
         const downloadUrl = window.URL.createObjectURL(blob);
         const a = document.createElement("a");

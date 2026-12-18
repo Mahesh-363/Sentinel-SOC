@@ -566,22 +566,41 @@ async def enrich_ip_all_providers(ip_str: str, db: Optional[Session] = None) -> 
     # Store in DB cache if DB session is available
     if db:
         try:
-            existing_cache = db.query(ThreatIntelCache).filter(ThreatIntelCache.indicator_value == ip_clean).first()
-            if existing_cache:
-                existing_cache.normalized_json = json.dumps(consolidated)
-                existing_cache.reputation = overall_reputation
-                existing_cache.confidence = overall_confidence
-                existing_cache.expires_at = expires_at
-            else:
-                new_cache = ThreatIntelCache(
-                    indicator_value=ip_clean,
-                    indicator_type="IPv4" if ":" not in ip_clean else "IPv6",
-                    normalized_json=json.dumps(consolidated),
-                    reputation=overall_reputation,
-                    confidence=overall_confidence,
-                    expires_at=expires_at
+            from sqlalchemy import text as sa_text
+            from backend.app.core.rls_context import is_rls_enforced
+            ind_type = "IPv4" if ":" not in ip_clean else "IPv6"
+            norm_json = json.dumps(consolidated)
+            if is_rls_enforced(db):
+                db.execute(
+                    sa_text(
+                        "SELECT public.cache_upsert_threat_intel(:iv, :it, :nj, :rep, :conf, :exp)"
+                    ),
+                    {
+                        "iv": ip_clean,
+                        "it": ind_type,
+                        "nj": norm_json,
+                        "rep": overall_reputation,
+                        "conf": overall_confidence,
+                        "exp": expires_at,
+                    },
                 )
-                db.add(new_cache)
+            else:
+                existing_cache = db.query(ThreatIntelCache).filter(ThreatIntelCache.indicator_value == ip_clean).first()
+                if existing_cache:
+                    existing_cache.normalized_json = norm_json
+                    existing_cache.reputation = overall_reputation
+                    existing_cache.confidence = overall_confidence
+                    existing_cache.expires_at = expires_at
+                else:
+                    new_cache = ThreatIntelCache(
+                        indicator_value=ip_clean,
+                        indicator_type=ind_type,
+                        normalized_json=norm_json,
+                        reputation=overall_reputation,
+                        confidence=overall_confidence,
+                        expires_at=expires_at
+                    )
+                    db.add(new_cache)
             db.commit()
         except Exception as e:
             logger.warning(f"Failed to commit threat intel cache for {ip_clean}: {e}")

@@ -7,10 +7,12 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
-from backend.app.database import SessionLocal
+from backend.app.core.rls_context import clear_rls_context, init_app_rls_context, is_rls_enforced, set_rls_context
+from backend.app.database import SessionLocal, get_worker_session_factory
 from backend.app.models.events import SecurityEvent
 from backend.app.models.outbox import OutboxJob
 
@@ -123,6 +125,40 @@ def _execute_job_payload(db: Session, job: OutboxJob) -> None:
         raise ValueError(f"Unsupported outbox job_type: {job.job_type}")
 
 
+def _execute_claimed_job(db: Session, job: OutboxJob) -> str:
+    job_id = job.id
+    job_org_id = job.organization_id
+    try:
+        _execute_job_payload(db, job)
+        done_at = datetime.utcnow()
+        job.status = "COMPLETED"
+        job.completed_at = done_at
+        job.updated_at = done_at
+        job.last_error = None
+        db.commit()
+        return "COMPLETED"
+    except Exception as exc:
+        bind = db.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            db.rollback()
+            set_rls_context(db, org_id=job_org_id, apply_now=True)
+        err_msg = str(exc)[:1000]
+        fail_at = datetime.utcnow()
+        locked_job = db.query(OutboxJob).filter(OutboxJob.id == job_id).first() or job
+        locked_job.last_error = err_msg
+        locked_job.updated_at = fail_at
+        if locked_job.attempts >= locked_job.max_attempts:
+            locked_job.status = "DEAD_LETTER"
+            logger.error("OutboxJob %s moved to DEAD_LETTER after %s attempts: %s", locked_job.id, locked_job.attempts, err_msg)
+        else:
+            backoff_seconds = min(300, 2 ** locked_job.attempts)
+            locked_job.status = "RETRY"
+            locked_job.next_retry_at = fail_at + timedelta(seconds=backoff_seconds)
+            logger.warning("OutboxJob %s failed (attempt %s/%s), retry in %ss", locked_job.id, locked_job.attempts, locked_job.max_attempts, backoff_seconds)
+        db.commit()
+        return locked_job.status
+
+
 def process_outbox_job(db: Session, job_id: str, worker_id: str = "inline") -> str:
     """Claim and execute a single outbox job with bounded exponential backoff & dead-lettering."""
     now = datetime.utcnow()
@@ -134,41 +170,41 @@ def process_outbox_job(db: Session, job_id: str, worker_id: str = "inline") -> s
     if job.status == "DEAD_LETTER":
         return "DEAD_LETTER"
 
+    set_rls_context(db, org_id=job.organization_id, apply_now=True)
     job.status = "CLAIMED"
     job.claimed_by = worker_id
     job.claimed_at = now
     job.attempts += 1
     job.updated_at = now
     db.commit()
-
-    try:
-        _execute_job_payload(db, job)
-        done_at = datetime.utcnow()
-        job.status = "COMPLETED"
-        job.completed_at = done_at
-        job.updated_at = done_at
-        job.last_error = None
-        db.commit()
-        return "COMPLETED"
-    except Exception as exc:
-        err_msg = str(exc)[:1000]
-        fail_at = datetime.utcnow()
-        job.last_error = err_msg
-        job.updated_at = fail_at
-        if job.attempts >= job.max_attempts:
-            job.status = "DEAD_LETTER"
-            logger.error("OutboxJob %s moved to DEAD_LETTER after %s attempts: %s", job.id, job.attempts, err_msg)
-        else:
-            backoff_seconds = min(300, 2 ** job.attempts)
-            job.status = "RETRY"
-            job.next_retry_at = fail_at + timedelta(seconds=backoff_seconds)
-            logger.warning("OutboxJob %s failed (attempt %s/%s), retry in %ss", job.id, job.attempts, job.max_attempts, backoff_seconds)
-        db.commit()
-        return job.status
+    return _execute_claimed_job(db, job)
 
 
-def drain_due_outbox_jobs(db: Session, *, limit: int = 50, worker_id: str = "inline") -> int:
+def drain_due_outbox_jobs(
+    db: Session,
+    *,
+    limit: int = 50,
+    worker_id: str = "inline",
+    claim_db: Optional[Session] = None,
+) -> int:
     """Process due PENDING/RETRY outbox jobs deterministically."""
+    clamped_limit = max(1, min(limit, 200))
+    if is_rls_enforced(db):
+        claim_session = claim_db or db
+        claimed_rows = claim_session.execute(
+            text("SELECT id, organization_id FROM public.worker_claim_outbox_jobs(:lim, :wid)"),
+            {"lim": min(clamped_limit, 100), "wid": worker_id},
+        ).fetchall()
+        claim_session.commit()
+        processed = 0
+        for jid, org_id in claimed_rows:
+            set_rls_context(db, org_id=org_id, apply_now=True)
+            job = db.query(OutboxJob).filter(OutboxJob.id == jid).first()
+            if job:
+                _execute_claimed_job(db, job)
+                processed += 1
+        return processed
+
     now = datetime.utcnow()
     due_ids = [
         row[0]
@@ -179,7 +215,7 @@ def drain_due_outbox_jobs(db: Session, *, limit: int = 50, worker_id: str = "inl
                 OutboxJob.next_retry_at <= now,
             )
             .order_by(OutboxJob.created_at.asc())
-            .limit(max(1, min(limit, 200)))
+            .limit(clamped_limit)
             .all()
         )
     ]
@@ -230,13 +266,23 @@ class OutboxWorker:
         queue_key: str = QUEUE_KEY,
         redis_url: Optional[str] = None,
         session_factory=None,
+        claim_session_factory=None,
+        worker_url: Optional[str] = None,
         register_signals: bool = True,
     ):
         self.worker_id = worker_id or f"worker-{os.getpid()}"
         self.poll_interval = poll_interval
         self.queue_key = queue_key
         self.redis_url = redis_url
-        self.session_factory = session_factory or SessionLocal
+        self._worker_engine = None
+        if session_factory is not None:
+            self.session_factory = session_factory
+            self.claim_session_factory = claim_session_factory or session_factory
+        else:
+            eng, claim_factory, exec_factory = get_worker_session_factory(worker_url=worker_url)
+            self._worker_engine = eng
+            self.claim_session_factory = claim_session_factory or claim_factory
+            self.session_factory = exec_factory
         self.register_signals = register_signals
         self._stop = False
 
@@ -258,12 +304,22 @@ class OutboxWorker:
 
         processed = 0
         db = self.session_factory()
+        claim_db = (
+            self.claim_session_factory()
+            if self.claim_session_factory is not None and self.claim_session_factory is not self.session_factory
+            else None
+        )
+        init_app_rls_context(db)
         try:
-            if job_id:
-                process_outbox_job(db, job_id, worker_id=self.worker_id)
-                processed += 1
-            processed += drain_due_outbox_jobs(db, limit=25, worker_id=self.worker_id)
+            if job_id and not is_rls_enforced(db):
+                res = process_outbox_job(db, job_id, worker_id=self.worker_id)
+                if res != "MISSING":
+                    processed += 1
+            processed += drain_due_outbox_jobs(db, limit=25, worker_id=self.worker_id, claim_db=claim_db)
         finally:
+            if claim_db is not None:
+                claim_db.close()
+            clear_rls_context(db)
             db.close()
         return processed
 

@@ -26,8 +26,7 @@ export default function SecurityPage() {
       <section className="space-y-2">
         <h2 className="text-base font-semibold text-slate-100">3. Responsible Vulnerability Disclosure</h2>
         <p>
-          If you discover a security vulnerability in Sentinel SOC, please report it responsibly to the platform administrator
-          at <strong>[OWNER: insert security contact email — e.g. security@yourdomain.com]</strong> with reproduction steps and impact details, and allow reasonable time for remediation before public disclosure.
+          If you discover a security vulnerability in Sentinel SOC, please report it responsibly to the deploying organization&apos;s designated security contact (pending owner configuration) with reproduction steps and impact details, and allow reasonable time for remediation before public disclosure.
           Do not test against other tenants&apos; data or perform denial-of-service testing.
         </p>
       </section>

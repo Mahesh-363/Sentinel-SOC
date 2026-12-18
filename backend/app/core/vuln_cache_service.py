@@ -34,16 +34,34 @@ def ensure_source_metadata(db: Session) -> Dict[str, VulnerabilitySourceMetadata
     for name, (url, rule) in SOURCE_DEFINITIONS.items():
         row = db.query(VulnerabilitySourceMetadata).filter(VulnerabilitySourceMetadata.source_name == name).first()
         if not row:
-            row = VulnerabilitySourceMetadata(
-                source_name=name,
-                endpoint_url=url,
-                rate_limit_rule=rule,
-                status="UNINITIALIZED",
-                cache_ttl_seconds=DEFAULT_CACHE_TTL_SECONDS,
-                record_count=0,
-            )
-            db.add(row)
-            db.flush()
+            from sqlalchemy import text as sa_text
+            from backend.app.core.rls_context import is_rls_enforced
+            if is_rls_enforced(db):
+                db.execute(
+                    sa_text(
+                        "SELECT public.vuln_upsert_source_metadata(:sn, :eu, :rl, 'UNINITIALIZED', :ttl, 0, NULL, NULL, NULL, NULL, NULL, :ua)"
+                    ),
+                    {
+                        "sn": name,
+                        "eu": url,
+                        "rl": rule,
+                        "ttl": DEFAULT_CACHE_TTL_SECONDS,
+                        "ua": datetime.utcnow(),
+                    },
+                )
+                db.flush()
+                row = db.query(VulnerabilitySourceMetadata).filter(VulnerabilitySourceMetadata.source_name == name).first()
+            else:
+                row = VulnerabilitySourceMetadata(
+                    source_name=name,
+                    endpoint_url=url,
+                    rate_limit_rule=rule,
+                    status="UNINITIALIZED",
+                    cache_ttl_seconds=DEFAULT_CACHE_TTL_SECONDS,
+                    record_count=0,
+                )
+                db.add(row)
+                db.flush()
         rows[name] = row
     return rows
 
@@ -69,12 +87,69 @@ def upsert_vulnerability_records(
     inserted = 0
     updated = 0
 
+    from sqlalchemy import text as sa_text
+    from backend.app.core.rls_context import is_rls_enforced
+    rls_on = is_rls_enforced(db)
+
     for item in records or []:
         vid = str(item.get("vuln_id") or "").strip()
         if not vid:
             continue
         existing = db.query(VulnerabilityRecord).filter(VulnerabilityRecord.vuln_id == vid).first()
         attr_entry = {"source": source_name, "retrieved_at": serialize_utc_datetime(item.get("fetched_at") or ts)}
+
+        if rls_on:
+            sources = _safe_json_list(existing.sources_json) if existing else []
+            if not any(isinstance(s, dict) and s.get("source") == source_name for s in sources):
+                sources.append(attr_entry)
+            else:
+                for s in sources:
+                    if isinstance(s, dict) and s.get("source") == source_name:
+                        s["retrieved_at"] = attr_entry["retrieved_at"]
+            ranges = _safe_json_list(existing.affected_ranges_json) if existing else []
+            for r in item.get("affected_ranges") or []:
+                if r not in ranges:
+                    ranges.append(r)
+            fixed = _safe_json_list(existing.fixed_versions_json) if existing else []
+            for fv in item.get("fixed_versions") or []:
+                if fv not in fixed:
+                    fixed.append(fv)
+            urls = _safe_json_list(existing.advisory_urls_json) if existing else []
+            for u in item.get("advisory_urls") or []:
+                if u not in urls:
+                    urls.append(u)
+            db.execute(
+                sa_text(
+                    "SELECT public.vuln_upsert_record(:vid, :cid, :sp, :sj, :ti, :de, :cs, :cv, :sev, :ik, :kda, :kdd, :kra, :ar, :fv, :au, :rs, :pa, :lma, :fa)"
+                ),
+                {
+                    "vid": vid,
+                    "cid": item.get("cve_id"),
+                    "sp": source_name,
+                    "sj": json.dumps(sources),
+                    "ti": str(item.get("title") or vid)[:255],
+                    "de": str(item.get("description") or vid)[:4000],
+                    "cs": item.get("cvss_score"),
+                    "cv": item.get("cvss_vector"),
+                    "sev": str(item.get("severity") or "Medium"),
+                    "ik": bool(item.get("is_kev", False)),
+                    "kda": item.get("kev_date_added"),
+                    "kdd": item.get("kev_due_date"),
+                    "kra": item.get("kev_required_action"),
+                    "ar": json.dumps(ranges),
+                    "fv": json.dumps(fixed),
+                    "au": json.dumps(urls),
+                    "rs": item.get("remediation_summary"),
+                    "pa": item.get("published_at"),
+                    "lma": item.get("last_modified_at"),
+                    "fa": ts,
+                },
+            )
+            if existing:
+                updated += 1
+            else:
+                inserted += 1
+            continue
 
         if existing:
             sources = _safe_json_list(existing.sources_json)
@@ -347,6 +422,33 @@ def sync_vulnerability_sources(
     summary["osv_coverage"] = {
         "packages_queried": osv_queried_count,
     }
+
+    from sqlalchemy import text as sa_text
+    from backend.app.core.rls_context import is_rls_enforced
+    if is_rls_enforced(db):
+        for m in meta_map.values():
+            params = {
+                "sn": m.source_name,
+                "eu": m.endpoint_url,
+                "rl": m.rate_limit_rule,
+                "st": m.status,
+                "ttl": m.cache_ttl_seconds,
+                "rc": m.record_count,
+                "et": m.etag,
+                "lmh": m.last_modified_header,
+                "lsa": m.last_sync_at,
+                "lsu": m.last_success_at,
+                "le": m.last_error,
+                "ua": now,
+            }
+            if m in db:
+                db.expunge(m)
+            db.execute(
+                sa_text(
+                    "SELECT public.vuln_upsert_source_metadata(:sn, :eu, :rl, :st, :ttl, :rc, :et, :lmh, :lsa, :lsu, :le, :ua)"
+                ),
+                params,
+            )
 
     db.commit()
     summary["status"] = get_source_status_summary(db, now=now)

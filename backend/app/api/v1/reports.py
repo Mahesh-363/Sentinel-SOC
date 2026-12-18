@@ -3,6 +3,7 @@ import csv
 import io
 import json
 from datetime import datetime, timedelta
+from typing import Optional
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -11,7 +12,7 @@ from backend.app.database import get_db
 from backend.app.core.audit import get_client_ip, record_audit_log
 from backend.app.core.datetime_utils import serialize_utc_datetime
 from backend.app.core.dependencies import get_current_org, get_current_user, require_role
-from backend.app.models.auth import Organization, User
+from backend.app.models.auth import Organization, User, AuditLog
 from backend.app.models.detections import DetectionResult
 from backend.app.models.incidents import Incident
 from backend.app.models.events import SecurityEvent, ThreatIndicator
@@ -476,3 +477,105 @@ def get_analytics_dashboard(
         },
         "event_daily_trend": [{"date": d, "count": c} for d, c in event_trend if d],
     }
+
+
+def _query_audit_logs(
+    db: Session,
+    org_id: str,
+    action: Optional[str],
+    user_id: Optional[str],
+    start_date: Optional[datetime],
+    end_date: Optional[datetime],
+    limit: int,
+    offset: int,
+):
+    q = db.query(AuditLog).filter(AuditLog.organization_id == org_id)
+    if action:
+        q = q.filter(AuditLog.action == action)
+    if user_id:
+        q = q.filter(AuditLog.user_id == user_id)
+    if start_date:
+        q = q.filter(AuditLog.created_at >= start_date)
+    if end_date:
+        q = q.filter(AuditLog.created_at <= end_date)
+    return (
+        q.order_by(AuditLog.created_at.desc())
+        .offset(max(0, offset))
+        .limit(max(1, min(limit, 5000)))
+        .all()
+    )
+
+
+@router.get("/audit-logs/csv", dependencies=[Depends(require_role(["Platform Administrator", "Organization Owner", "Organization Administrator"]))])
+def export_audit_logs_csv(
+    request: Request,
+    action: Optional[str] = None,
+    user_id: Optional[str] = None,
+    start_date: Optional[datetime] = None,
+    end_date: Optional[datetime] = None,
+    limit: int = Query(1000, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_current_org),
+    db: Session = Depends(get_db),
+):
+    logs = _query_audit_logs(db, org.id, action, user_id, start_date, end_date, limit, offset)
+    _record_export_audit(db, org, user, request, "audit-logs/csv", len(logs))
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Audit ID", "Timestamp", "User Email", "User ID", "Action", "Target Type", "Target ID", "IP Address", "Details"])
+    for entry in logs:
+        writer.writerow([
+            entry.id,
+            serialize_utc_datetime(entry.created_at),
+            entry.user_email or "",
+            entry.user_id or "",
+            entry.action,
+            entry.target_type,
+            entry.target_id or "",
+            entry.ip_address or "",
+            entry.details or "",
+        ])
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=sentinel_audit_logs_{datetime.utcnow().strftime('%Y%m%d')}.csv"},
+    )
+
+
+@router.get("/audit-logs/json", dependencies=[Depends(require_role(["Platform Administrator", "Organization Owner", "Organization Administrator"]))])
+def export_audit_logs_json(
+    request: Request,
+    action: Optional[str] = None,
+    user_id: Optional[str] = None,
+    start_date: Optional[datetime] = None,
+    end_date: Optional[datetime] = None,
+    limit: int = Query(1000, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_current_org),
+    db: Session = Depends(get_db),
+):
+    logs = _query_audit_logs(db, org.id, action, user_id, start_date, end_date, limit, offset)
+    _record_export_audit(db, org, user, request, "audit-logs/json", len(logs))
+
+    data = [
+        {
+            "id": entry.id,
+            "created_at": serialize_utc_datetime(entry.created_at),
+            "user_email": entry.user_email,
+            "user_id": entry.user_id,
+            "action": entry.action,
+            "target_type": entry.target_type,
+            "target_id": entry.target_id,
+            "ip_address": entry.ip_address,
+            "details": entry.details,
+        }
+        for entry in logs
+    ]
+    return Response(
+        content=json.dumps(data, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f"attachment; filename=sentinel_audit_logs_{datetime.utcnow().strftime('%Y%m%d')}.json"},
+    )

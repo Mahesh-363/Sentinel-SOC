@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     MFA_VERIFY_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=5)
     MFA_VERIFY_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=300)
     ACCOUNT_RECOVERY_TOKEN_TTL_MINUTES: int = Field(default=30)
+    RECOVERY_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=5)
+    RECOVERY_RATE_LIMIT_IP_MAX_ATTEMPTS: int = Field(default=10)
+    RECOVERY_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=300)
     INVITE_TOKEN_TTL_HOURS: int = Field(default=72)
     DEFAULT_EVENT_RETENTION_DAYS: int = Field(default=90)
     DEFAULT_AUDIT_RETENTION_DAYS: int = Field(default=365)
@@ -140,16 +143,26 @@ class Settings(BaseSettings):
     # Database: Supports SQLite (for zero-friction local/dev fallback) and PostgreSQL
     DATABASE_URL: str = Field(
         default="sqlite:///./sentinel.db",
-        description="SQLAlchemy database connection string"
+        description="SQLAlchemy runtime database connection string (sentinel_runtime)"
+    )
+    MIGRATION_DATABASE_URL: Optional[str] = Field(
+        default=None,
+        description="Dedicated migration/bootstrap database connection string (sentinel_migrator)"
+    )
+    WORKER_DATABASE_URL: Optional[str] = Field(
+        default=None,
+        description="Dedicated outbox worker database connection string (sentinel_worker)"
     )
     DB_POOL_SIZE: int = Field(default=10)
     DB_MAX_OVERFLOW: int = Field(default=20)
     DB_POOL_RECYCLE: int = Field(default=1800)
     DB_POOL_PRE_PING: bool = Field(default=True)
+    RLS_ENFORCEMENT_ENABLED: bool = Field(default=False)
     
     # Redis & Background Tasks
     REDIS_URL: str = Field(default="redis://127.0.0.1:6379/0")
     REDIS_ENABLED: bool = Field(default=False)
+    RATE_LIMIT_KEY_PREFIX: str = Field(default="sentinel")
     
     # CORS
     BACKEND_CORS_ORIGINS: Union[List[str], str, None] = Field(

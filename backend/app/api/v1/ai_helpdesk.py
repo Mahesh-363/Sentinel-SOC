@@ -181,10 +181,19 @@ async def explain_error(
 @router.post("/feedback")
 def submit_feedback(
     payload: HelpdeskFeedbackIn,
+    org: Organization = Depends(get_current_org),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    msg = db.query(HelpdeskMessage).filter(HelpdeskMessage.id == payload.message_id).first()
+    msg = (
+        db.query(HelpdeskMessage)
+        .join(HelpdeskConversation, HelpdeskMessage.conversation_id == HelpdeskConversation.id)
+        .filter(
+            HelpdeskMessage.id == payload.message_id,
+            HelpdeskConversation.organization_id == org.id,
+        )
+        .first()
+    )
     if not msg:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
         

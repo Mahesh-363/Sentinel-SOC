@@ -1,9 +1,11 @@
 from typing import Optional, List
 from fastapi import Depends, HTTPException, status, Header, Request
 from fastapi.security import OAuth2PasswordBearer, HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
+from backend.app.core.rls_context import is_rls_enforced, set_rls_context
 from backend.app.core.security import decode_token, hash_token
 from backend.app.models.auth import User, Organization, OrganizationMembership
 from backend.app.models.assets import Sensor
@@ -58,26 +60,58 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     payload = decode_token(token)
-    if not payload or "sub" not in payload:
+    if not payload or "sub" not in payload or payload.get("purpose") != "access":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    session_id = payload.get("sid")
+    if not session_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
     user_id = payload["sub"]
-    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account not found or deactivated",
-        )
+    token_hash = hash_token(token)
+    if is_rls_enforced(db):
+        row = db.execute(
+            text("SELECT is_valid, is_active FROM public.auth_validate_session(:uid, :sid, :th)"),
+            {"uid": user_id, "sid": session_id, "th": token_hash},
+        ).fetchone()
+        if not row or not row[1]:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User account not found or deactivated",
+            )
+        if not row[0]:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been revoked or expired",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        set_rls_context(db, user_id=user_id, apply_now=True)
+        user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User account not found or deactivated",
+            )
+    else:
+        user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User account not found or deactivated",
+            )
 
-    session_id = payload.get("sid")
-    now = datetime.utcnow()
-    if session_id:
+        now = datetime.utcnow()
         session = db.query(UserSession).filter(
             UserSession.id == session_id,
             UserSession.user_id == user.id,
+            UserSession.token_hash == token_hash,
+            or_(UserSession.user_agent.is_(None), UserSession.user_agent != "mfa_login_challenge"),
         ).first()
         if not session or session.is_revoked or session.expires_at <= now:
             raise HTTPException(
@@ -85,18 +119,7 @@ def get_current_user(
                 detail="Session has been revoked or expired",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-    else:
-        token_hash = hash_token(token)
-        existing_session = db.query(UserSession).filter(
-            UserSession.token_hash == token_hash,
-            UserSession.user_id == user.id,
-        ).first()
-        if existing_session and (existing_session.is_revoked or existing_session.expires_at <= now):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Session has been revoked or expired",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+        set_rls_context(db, user_id=user.id, apply_now=False)
 
     request.state.session_id = session_id
     return user
@@ -112,6 +135,19 @@ def get_current_org(
     Never trusts browser-supplied organization IDs blindly.
     """
     if not x_organization_id:
+        if is_rls_enforced(db):
+            org_row = db.execute(text("SELECT organization_id FROM public.auth_get_user_orgs() LIMIT 1")).fetchone()
+            if not org_row:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="User does not belong to any organization. Please create or join an organization.",
+                )
+            set_rls_context(db, org_id=org_row[0], apply_now=True)
+            org = db.query(Organization).filter(Organization.id == org_row[0], Organization.is_active == True).first()
+            if not org:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+            return org
+
         # Fall back to user's first available organization membership
         membership = db.query(OrganizationMembership).filter(
             OrganizationMembership.user_id == user.id
@@ -125,6 +161,24 @@ def get_current_org(
             Organization.id == membership.organization_id,
             Organization.is_active == True
         ).first()
+        if not org:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+        set_rls_context(db, org_id=org.id, apply_now=False)
+        return org
+
+    if is_rls_enforced(db):
+        if not user.is_platform_admin:
+            mem_row = db.execute(
+                text("SELECT organization_id FROM public.auth_get_user_orgs() WHERE organization_id = :oid"),
+                {"oid": x_organization_id},
+            ).fetchone()
+            if not mem_row:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied: You are not a member of this organization",
+                )
+        set_rls_context(db, org_id=x_organization_id, apply_now=True)
+        org = db.query(Organization).filter(Organization.id == x_organization_id, Organization.is_active == True).first()
         if not org:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
         return org
@@ -148,7 +202,7 @@ def get_current_org(
     ).first()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
-        
+    set_rls_context(db, org_id=org.id, apply_now=False)
     return org
 
 def require_role(allowed_roles: List[str]):
@@ -203,7 +257,22 @@ def get_sensor_by_key(
             detail="Missing or empty sensor authentication key (X-Sensor-Key header)"
         )
     key_hash = hash_token(x_sensor_key.strip())
-    sensor = db.query(Sensor).filter(Sensor.api_key_hash == key_hash).first()
+    if is_rls_enforced(db):
+        s_row = db.execute(
+            text("SELECT sensor_id, organization_id, org_is_active FROM public.sensor_lookup_by_api_key(:kh)"),
+            {"kh": key_hash},
+        ).fetchone()
+        if not s_row:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid sensor authentication key",
+            )
+        set_rls_context(db, org_id=s_row[1], apply_now=True)
+        sensor = db.query(Sensor).filter(Sensor.id == s_row[0]).first()
+    else:
+        sensor = db.query(Sensor).filter(Sensor.api_key_hash == key_hash).first()
+        if sensor:
+            set_rls_context(db, org_id=sensor.organization_id, apply_now=False)
     if not sensor:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

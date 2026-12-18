@@ -12,7 +12,7 @@ from backend.app.core.datetime_utils import serialize_utc_datetime
 from backend.app.core.dependencies import get_current_org, get_current_user, require_role
 from backend.app.core.evidence_storage import store_evidence_bytes, verify_evidence_hash
 from backend.app.core.pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, set_pagination_headers
-from backend.app.models.auth import Organization, User, AuditLog
+from backend.app.models.auth import Organization, OrganizationMembership, User, AuditLog
 from backend.app.models.incidents import Incident, IncidentEvent, IncidentComment, IncidentTimelineEntry, IncidentEvidence
 from backend.app.schemas.incidents import (
     IncidentCreate,
@@ -175,7 +175,23 @@ def update_incident(
             ))
 
     if payload.assigned_to_user_id is not None:
-        inc.assigned_to_user_id = payload.assigned_to_user_id
+        if payload.assigned_to_user_id:
+            assignee_member = (
+                db.query(OrganizationMembership)
+                .join(User, OrganizationMembership.user_id == User.id)
+                .filter(
+                    OrganizationMembership.organization_id == org.id,
+                    OrganizationMembership.user_id == payload.assigned_to_user_id,
+                    User.is_active == True,
+                )
+                .first()
+            )
+            if not assignee_member:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Assignee must be an active member of this organization",
+                )
+        inc.assigned_to_user_id = payload.assigned_to_user_id or None
     if payload.resolution_notes is not None:
         inc.resolution_notes = payload.resolution_notes
 
